@@ -67,7 +67,15 @@ class YandexMailAdapter:
         metadata = await self.get_message(message_id)
         attachments = _find_attachments(metadata)
         for attachment in attachments:
-            if str(attachment.get("id", attachment.get("attachment_id", ""))) == attachment_id:
+            identifier = next(
+                (
+                    attachment[key]
+                    for key in ("id", "attachment_id", "hid")
+                    if attachment.get(key) is not None
+                ),
+                "",
+            )
+            if str(identifier) == attachment_id:
                 return attachment
         raise YandexMailError("attachment was not found in message metadata")
 

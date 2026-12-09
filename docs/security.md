@@ -6,6 +6,7 @@
 - **Local HTTP:** bound only to `127.0.0.1`; every request must carry a static Bearer token held in Windows Credential Manager. Missing or invalid tokens receive 401 before MCP dispatch. The token can be rotated/deleted via the local CLI. This is not a public HTTP deployment or tunnel.
 - **Local approval:** a separate loopback TCP channel has a random token in Windows Credential Manager and is used by the local `easy-mail approve` command. No MCP tool exposes its token or can record approval. Local processes under the same Windows account remain inside the host trust boundary.
 - **Yandex:** MCP OAuth token is sent only to the pinned official HTTPS endpoint. Tool results, email content, attachments and metadata are untrusted input.
+- **ChatGPT Sites probe:** the separate Site is owner-only and exposes only `health_check`. Sites authenticates the MCP caller; the Worker also requires the injected user identity. No Yandex token or mailbox content is stored in the Site. A future mailbox-enabled hosted route needs separate authorization to place a dedicated token in encrypted Site runtime secrets and must enforce a fixed server-side read-only allowlist; see [Sites MCP security design](research/sites-mcp-security-design.md).
 - **SMTP:** separate OAuth token, port 465, certificate verification enabled. AUTH errors are sanitized and invalidate the access token. No message is sent by `verify-smtp`.
 
 ## Sending controls
@@ -24,4 +25,4 @@ Downloaded attachment links require HTTPS, an allowed Yandex host suffix, no red
 
 ## Limitations
 
-The official Yandex Mail MCP is documented as a preview and documents no send operation. Its public guide lists tool purpose but not complete output schemas. Easy Mail preserves runtime `description` and `inputSchema`, but actual account schemas and `get_message` reply fields are unverified. Reply parsing therefore accepts only a narrow explicit top-level shape and blocks missing or unsupported metadata. ChatGPT's future trusted interface and any secure tunnel are not implemented. Do not expose the loopback HTTP listener through a public tunnel.
+The official Yandex Mail MCP is documented as a preview and documents no send operation. The live tool schemas and anonymized message/attachment response shapes were captured in `research/live-yandex-mcp-schemas.json` and `research/live-yandex-mcp-observations.md`. The private health-check Site plugin is installed, but its actual tool invocation from ChatGPT is not yet verified in the current conversation. No Yandex token has been transferred to Site secrets. Do not expose the loopback HTTP listener through a public tunnel.

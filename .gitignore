@@ -15,3 +15,4 @@ htmlcov/
 *.sqlite3-wal
 outbox.sqlite3*
 artifacts/live-acceptance/
+sites/easy-mail-health-mxgeklvx/

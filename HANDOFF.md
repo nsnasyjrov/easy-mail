@@ -2,21 +2,21 @@
 
 ## Current state
 
-- Branch: `codex/em-000-technical-spike`; the adapter compatibility fix, live schema capture and acceptance notes are committed and pushed. Do not merge or start EM-001.
-- Windows Credential Manager token read and authenticated Yandex MCP access succeeded. Token value was never disclosed. Token expiry is provider-validated because Yandex supplied no lifetime.
-- Official MCP returned 13 tools, full descriptions and `inputSchema`; captured in `docs/research/live-yandex-mcp-schemas.json`. Live search showed `subject_query`, so the adapter maps the generic search string accordingly.
-- Latencies: authenticated tool listing 575.7 / 514.4 / 605.1 ms (mean 565.1 ms); exact-marker search 1716.4 ms, successful with zero matches.
-- Synthetic `.eml` and XLSX are locally prepared at `artifacts/live-acceptance/EM000-LIVE-20261209T172005Z-E95850/`. XLSX SHA-256 is `81d2d8f81d849ba4589ddcf270e838a2c4794d02c23767e2c0e3d4e934421988`. Recipient remains a placeholder. No mailbox mutation or SMTP submission occurred.
-- Targeted `tests/test_yandex_adapter.py`: 8 passed. Full `scripts/check.py`: 69 passed; Ruff and MyPy passed.
+- Branch: `codex/em-000-technical-spike`; no merge or EM-001 work.
+- Authenticated Yandex Mail MCP access through Windows Credential Manager is verified. Full schemas for 13 tools are stored in `docs/research/live-yandex-mcp-schemas.json`.
+- Search found two copies of the exact synthetic marker. Both read calls and metadata checks succeeded; message contents and personal fields were not recorded. Both XLSX attachments (4,925 bytes) downloaded and matched the original SHA-256 `81d2d8f81d849ba4589ddcf270e838a2c4794d02c23767e2c0e3d4e934421988`.
+- Live Yandex attachment contract fix is in the current worktree: `hid`, `file_name`, and structured `download_link.href`. Targeted tests: 12 passed. Full `scripts/check.py`: 71 passed; Ruff and MyPy passed. GitHub Actions is pending the next push.
+- A separate owner-only Site is published with MCP capability and one `health_check` tool. No Yandex token was moved to the cloud. Plugin Management reported it already installed, but this conversation has no callable Site plugin tool; a real ChatGPT health call is outstanding.
+- Site source is under ignored `sites/easy-mail-health-mxgeklvx/`. The private source repository contains the health probe only; it has no email data or secrets.
 
 ## Remaining work
 
-1. User places the prepared test email in the personal test mailbox. Then run only the exact-marker search, read, metadata and bounded attachment retrieval/hash check. Do not search general mail or modify messages.
-2. Sites list currently shows no owned Site. A private Sites MCP plugin is technically supported and Sites authenticates requests, but provisioning/publishing is not read-only and the hosted Worker cannot read Windows Credential Manager. Obtain authorization before creating/publishing a Site or copying a Yandex token into hosted runtime secrets. Verify a real ChatGPT tool call before claiming connection.
-3. Configure SMTP OAuth only if the user requests it; run `easy-mail verify-smtp` without sending.
+1. Make the installed Easy Mail Site plugin available in a ChatGPT context/tool inventory, then call `health_check`. Do not claim end-to-end plugin invocation until that call succeeds.
+2. Before adding mailbox tools to a hosted Site, obtain separate authorization for a Yandex OAuth token in Site runtime secrets. Keep a server-side allowlist restricted to observed read tools and bounded attachment retrieval; see `docs/research/sites-mcp-security-design.md`.
+3. Configure SMTP OAuth and run `easy-mail verify-smtp` only if requested. No SMTP send is part of this acceptance.
 
 ## Verification
 
-- Run `python scripts/check.py` from the project environment before handoff.
-- Keep `artifacts/live-acceptance/` local and untracked. Never print tokens, mailbox contents, or attachment bytes.
-- No changes to Easy Finance, no public listener/tunnel, no paid infrastructure, no merge.
+- Run `python scripts/check.py` on the current root repository before handoff; then check GitHub Actions for the final commit.
+- Keep `artifacts/live-acceptance/` and `sites/easy-mail-health-mxgeklvx/` ignored. Never log tokens, mail bodies, addresses, message IDs, signed download URLs or attachment bytes.
+- Site deployment was private and owner-only. No Easy Finance changes, paid infrastructure, public listener/tunnel, mail changes, or merge.

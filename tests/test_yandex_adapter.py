@@ -99,6 +99,42 @@ async def test_generic_search_query_adapts_to_official_yandex_subject_query():
 
 
 @pytest.mark.asyncio
+async def test_attachment_lookup_accepts_live_yandex_hid_field():
+    class AttachmentClient:
+        async def list_tools(self):
+            return ["mail.get_message"]
+
+        async def call_tool(self, name, arguments):
+            assert name == "mail.get_message"
+            return {
+                "structuredContent": {
+                    "items": [
+                        {
+                            "attachments": [
+                                {
+                                    "hid": "synthetic-hid",
+                                    "file_name": "test-attachment.xlsx",
+                                    "download_link": "https://cdn.yandex.net/file",
+                                    "size": 4925,
+                                    "content_type": (
+                                        "application/vnd.openxmlformats-officedocument.spreadsheetml."
+                                        "sheet"
+                                    ),
+                                }
+                            ]
+                        }
+                    ]
+                }
+            }
+
+    adapter = YandexMailAdapter(AttachmentClient())
+    result = await adapter.get_attachment("synthetic-message", "synthetic-hid")
+
+    assert result["file_name"] == "test-attachment.xlsx"
+    assert result["download_link"] == "https://cdn.yandex.net/file"
+
+
+@pytest.mark.asyncio
 async def test_schema_adaptation_works_over_real_mcp_session():
     server = FastMCP("Yandex synthetic server")
     observed = {}

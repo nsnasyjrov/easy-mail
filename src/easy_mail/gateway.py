@@ -109,7 +109,7 @@ class MailGateway:
             import hashlib
 
             return {
-                "filename": str(metadata.get("filename", metadata.get("name", "attachment.bin"))),
+                "filename": _attachment_filename(metadata),
                 "content_type": content_type,
                 "size_bytes": len(content),
                 "sha256": hashlib.sha256(content).hexdigest(),
@@ -312,11 +312,31 @@ def _extract_email(value: str) -> str:
 def _attachment_url(metadata: Any) -> str | None:
     if not isinstance(metadata, dict):
         return None
-    for key in ("download_url", "downloadUrl", "url", "href"):
+    for key in ("download_url", "downloadUrl", "download_link", "url", "href"):
         value = metadata.get(key)
         if isinstance(value, str):
             return value
+        if key == "download_link" and isinstance(value, dict):
+            href = value.get("href")
+            method = value.get("method")
+            templated = value.get("templated")
+            if (
+                isinstance(href, str)
+                and method in (None, "GET")
+                and templated is not True
+            ):
+                return href
     return None
+
+
+def _attachment_filename(metadata: Any) -> str:
+    if not isinstance(metadata, dict):
+        return "attachment.bin"
+    for key in ("filename", "file_name", "name"):
+        value = metadata.get(key)
+        if isinstance(value, str) and value:
+            return value
+    return "attachment.bin"
 
 
 async def _download_attachment(url: str) -> tuple[bytes, str]:

@@ -3,7 +3,26 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from easy_mail.gateway import _download_attachment
+from easy_mail.gateway import _attachment_filename, _attachment_url, _download_attachment
+
+
+def test_official_yandex_attachment_metadata_uses_download_link_and_file_name():
+    metadata = {
+        "file_name": "test-attachment.xlsx",
+        "download_link": {
+            "href": "https://cdn.yandex.net/file",
+            "method": "GET",
+            "templated": False,
+        },
+        "hid": "attachment-hid",
+        "size": 4925,
+    }
+
+    assert _attachment_url(metadata) == "https://cdn.yandex.net/file"
+    assert _attachment_filename(metadata) == "test-attachment.xlsx"
+    assert _attachment_url(
+        {"download_link": {"href": "https://cdn.yandex.net/file", "method": "POST"}}
+    ) is None
 
 
 @pytest.mark.asyncio
