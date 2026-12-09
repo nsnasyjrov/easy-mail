@@ -4,7 +4,7 @@
 
 - Working branch: `codex/em-000-technical-spike`; preserve history and do not merge or start EM-001.
 - Current source changes fix draft memory accounting, safe CLI preview rendering, strict parsed mailbox selection, and add Windows CI coverage.
-- Local Windows 11 / Python 3.13.2 `scripts/check.py`: 58 passed, Ruff clean, MyPy clean. Updated GitHub Actions has Ubuntu Python 3.12/3.13 plus Windows Python 3.13; remote status is pending after push.
+- Local Windows 11 / Python 3.13.2 `scripts/check.py`: 58 passed, Ruff clean, MyPy clean. GitHub Actions run [48347500643](https://github.com/nsnasyjrov/easy-mail/actions/runs/48347500643) passed on Ubuntu Python 3.12/3.13 and Windows Python 3.13; pytest, Ruff and MyPy passed in all jobs.
 - Project `.venv` and `easy-mail` CLI are installed. No Yandex/SMTP OAuth token or `YANDEX_EMAIL` is configured. No real mail or SMTP submission occurred.
 - Approval preview sanitizes terminal controls and bidirectional formatting. Address extraction uses the structured email header parser and rejects malformed, empty, or multi-address values.
 

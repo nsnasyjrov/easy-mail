@@ -33,7 +33,7 @@ Local Yandex Mail read/search/attachment access and guarded SMTP send through a 
 | Attachment restrictions | Pass synthetically | Mock HTTP transport verifies trusted HTTPS download, untrusted host rejection and 20 MiB cap. Real Yandex links not checked. |
 | OAuth lifecycle and token hygiene | Partial | Manual expiry/reconnect invalidation tested; live token expiration/revocation is unverified. No refresh flow. |
 | Windows-specific behavior | Pass locally | Full check suite ran on Windows 11 / Python 3.13.2; synthetic keyring guard test is included. |
-| GitHub Actions | Pending remote run | Workflow now covers Ubuntu Python 3.12/3.13 and Windows Python 3.13 with pytest, Ruff and MyPy; run state to be checked after push. |
+| GitHub Actions | Pass | Run [48347500643](https://github.com/nsnasyjrov/easy-mail/actions/runs/48347500643): Ubuntu Python 3.12/3.13 and Windows Python 3.13; pytest, Ruff and MyPy passed in all jobs. |
 | Easy Finance plugin availability | Partial / independent | Existing personal Easy Finance tool answered a read-only sync-status call (`status=partial`, `sync_state=completed`). No Easy Mail route/integration confirmed and plugin was not changed. |
 | Real email delivery | Not run by design | No real messages, credentials, corporate account or SMTP submission used. |
 | ChatGPT trusted MCP/tunnel connection | Blocked | Easy Finance is an App-backed private personal plugin with an opaque app binding; its manifest is only a binding reference, not a reusable MCP endpoint. No trusted route to this local server or existing authenticated tunnel is available. Creating a public endpoint/tunnel is out of scope. ChatGPT read-only calls have not been made. |

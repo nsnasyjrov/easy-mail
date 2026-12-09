@@ -1,6 +1,6 @@
 # EM-000 Status
 
-**State:** Final local remediation is implemented and verified on Windows; GitHub Actions for the updated commit is pending. Live account acceptance is blocked on user setup of personal Yandex test credentials and a synthetic test message. No mail was sent.
+**State:** Final local remediation and GitHub Actions are verified. Live account acceptance is blocked on user setup of personal Yandex test credentials and a synthetic test message. No mail was sent.
 
 ## This iteration
 
@@ -9,6 +9,7 @@
 - Replaced regex sender extraction with RFC email header parsing and fail-closed handling for malformed or ambiguous address lists.
 - Added Windows Python 3.13 to CI and a synthetic Windows keyring backend guard test.
 - Updated docs and acceptance matrix. Full local check: 58 tests passed, Ruff clean and MyPy clean on Windows 11 / Python 3.13.2.
+- GitHub Actions run [48347500643](https://github.com/nsnasyjrov/easy-mail/actions/runs/48347500643) passed on Ubuntu Python 3.12/3.13 and Windows Python 3.13; pytest, Ruff and MyPy passed in all three jobs.
 
 ## Environment and integration
 
