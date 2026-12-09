@@ -208,7 +208,7 @@ def _adapt_arguments(arguments: dict[str, Any], properties: set[str]) -> dict[st
         return arguments
     adapted: dict[str, Any] = {}
     aliases = {
-        "query": ("query", "text", "search_query", "search_text"),
+        "query": ("query", "subject_query", "text", "search_query", "search_text"),
         "message_id": ("message_id", "messageId", "id"),
     }
     for key, value in arguments.items():

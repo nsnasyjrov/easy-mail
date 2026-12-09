@@ -1,0 +1,565 @@
+{
+  "endpoint": "https://mcp.360.yandex.net/v1/mail/mcp",
+  "captured_at_utc": "2026-12-09T17:19:47Z",
+  "tool_count": 13,
+  "tools": [
+    {
+      "name": "mail.search_messages",
+      "description": "Ищет письма по заданным условиям. Передайте хотя бы один из параметров body_query, subject_query, from_query или recipients_query; фильтры по дате, папке и наличию вложений и размер страницы сами по себе не являются поисковым запросом. Возвращает список писем с темой, отправителем, получателями и сведениями о вложениях. Не возвращает тело писем. Чтобы получить последние письма, используйте другие инструменты: сначала получите список папок, затем запросите письма из нужной папки.\n\nПагинация MCP: в первом вызове передайте параметры инструмента и, при необходимости, limit. Для следующей страницы передайте только cursor из next_cursor предыдущего ответа, без остальных параметров, включая limit. Параметры первого вызова сохраняются в курсоре. Не изменяйте курсор. Если next_cursor равен null, страниц больше нет.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "folder_id": {
+            "type": "string",
+            "description": "Идентификатор папки, в которой выполняется поиск."
+          },
+          "min_received_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Нижняя граница даты и времени получения письма, включительно."
+          },
+          "max_received_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Верхняя граница даты и времени получения письма, не включительно."
+          },
+          "search_only_with_attachments": {
+            "type": "boolean",
+            "description": "Поиск только среди писем с вложениями."
+          },
+          "body_query": {
+            "type": "string",
+            "description": "Строка для поиска в теле письма."
+          },
+          "subject_query": {
+            "type": "string",
+            "description": "Строка для поиска в теме письма."
+          },
+          "from_query": {
+            "type": "string",
+            "description": "Строка для поиска в заголовке **From** письма."
+          },
+          "recipients_query": {
+            "type": "string",
+            "description": "Строка для поиска в заголовках получателей **To**, **Cc** и **Bcc**."
+          },
+          "limit": {
+            "default": 10,
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer",
+            "description": "Размер страницы. Передаётся только в первом вызове."
+          },
+          "cursor": {
+            "maxLength": 16384,
+            "minLength": 1,
+            "type": "string",
+            "description": "Значение next_cursor предыдущего ответа. Передаётся без других параметров."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "mail.list_folders",
+      "description": "Возвращает список папок почтового ящика со свойствами и счетчиками писем.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "mail.list_messages_in_folder",
+      "description": "Возвращает список писем указанной папки с темой, отправителем, получателями и сведениями о вложениях. Не возвращает тело писем. Чтобы получить последние письма, вызовите этот инструмент с folder_id нужной папки (обычно «Входящие»). Идентификатор папки получите через инструмент получения списка папок.\n\nПагинация MCP: в первом вызове передайте параметры инструмента и, при необходимости, limit. Для следующей страницы передайте только cursor из next_cursor предыдущего ответа, без остальных параметров, включая limit. Параметры первого вызова сохраняются в курсоре. Не изменяйте курсор. Если next_cursor равен null, страниц больше нет.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "min_received_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": ""
+          },
+          "max_received_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": ""
+          },
+          "folder_id": {
+            "type": "string",
+            "description": "Идентификатор папки."
+          },
+          "limit": {
+            "default": 10,
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer",
+            "description": "Размер страницы. Передаётся только в первом вызове."
+          },
+          "cursor": {
+            "maxLength": 16384,
+            "minLength": 1,
+            "type": "string",
+            "description": "Значение next_cursor предыдущего ответа. Передаётся без других параметров."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "mail.list_labels",
+      "description": "Возвращает список меток пользователя в виде словаря по идентификатору метки.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "mail.list_messages_by_label",
+      "description": "Возвращает список писем с указанной меткой: тему, отправителя, получателей и сведения о вложениях. Не возвращает тело писем.\n\nПагинация MCP: в первом вызове передайте параметры инструмента и, при необходимости, limit. Для следующей страницы передайте только cursor из next_cursor предыдущего ответа, без остальных параметров, включая limit. Параметры первого вызова сохраняются в курсоре. Не изменяйте курсор. Если next_cursor равен null, страниц больше нет.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label_id": {
+            "type": "string",
+            "description": "Идентификатор метки."
+          },
+          "limit": {
+            "default": 10,
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer",
+            "description": "Размер страницы. Передаётся только в первом вызове."
+          },
+          "cursor": {
+            "maxLength": 16384,
+            "minLength": 1,
+            "type": "string",
+            "description": "Значение next_cursor предыдущего ответа. Передаётся без других параметров."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "mail.create_draft",
+      "description": "Создает почтовый черновик с HTML-телом. Адрес и отображаемое имя отправителя подставляются из почтового профиля пользователя. Для вложения из существующего письма или черновика передайте его mid и hid в existing_attachments. Для нового файла выполните HTTPS-запрос POST https://cloud-api.yandex.net/v1/mail/drafts/attachments/upload?filename=<имя файла в URL-кодировке> с тем же OAuth-токеном, что и для MCP. Передайте файл размером не более 24 МиБ непосредственно в теле запроса, без обертки multipart/form-data, с заголовками Content-Type: application/octet-stream и Content-Length с размером файла в байтах. Полученный stid передайте в attachment_stids. Оба способа добавления вложений можно сочетать. Возвращает mid сохраненного черновика и метаданные вложений. Не отправляет письмо.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "to": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "description": "Почтовый адрес основного получателя."
+            },
+            "description": "Полный список основных адресатов."
+          },
+          "cc": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "description": "Почтовый адрес получателя копии."
+            },
+            "description": "Полный список адресатов в копии."
+          },
+          "bcc": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "description": "Почтовый адрес получателя скрытой копии."
+            },
+            "description": "Полный список адресатов в скрытой копии."
+          },
+          "subject": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Тема письма."
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "HTML-тело письма."
+          },
+          "attachment_stids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "description": "STID вложения."
+            },
+            "description": "Полный список STID ранее загруженных вложений."
+          },
+          "existing_attachments": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "mid": {
+                  "type": "string",
+                  "description": "MID письма или черновика, содержащего вложение."
+                },
+                "hid": {
+                  "type": "string",
+                  "description": "HID вложения в исходном письме или черновике."
+                }
+              },
+              "required": [
+                "mid",
+                "hid"
+              ],
+              "description": "Ссылка на вложение из существующего письма или черновика."
+            },
+            "description": "Полный список вложений из существующих писем или черновиков."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "mail.update_draft",
+      "description": "Полностью заменяет черновик draft_mid. Передайте все поля и полный список вложений. Пропущенные поля очищаются, неуказанные вложения удаляются из черновика. Если текущее состояние неизвестно, получите адресатов, тему и вложения через mail.get_message, а HTML-тело через mail.read_message, используя draft_mid как message_id. Чтобы сохранить вложение из существующего письма или черновика, включая предыдущую версию обновляемого черновика, передайте его mid и hid в existing_attachments. Для нового файла выполните HTTPS-запрос POST https://cloud-api.yandex.net/v1/mail/drafts/attachments/upload?filename=<имя файла в URL-кодировке> с тем же OAuth-токеном, что и для MCP. Передайте файл размером не более 24 МиБ непосредственно в теле запроса, без обертки multipart/form-data, с заголовками Content-Type: application/octet-stream и Content-Length с размером файла в байтах. Полученный stid передайте в attachment_stids. Оба способа добавления вложений можно сочетать. Возвращает mid сохраненного черновика и метаданные вложений. Используйте возвращенный mid для последующих операций. Не отправляет письмо.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "draft_mid": {
+            "type": "string",
+            "description": "MID обновляемого черновика"
+          },
+          "to": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "description": "Почтовый адрес основного получателя."
+            },
+            "description": "Полный список основных адресатов."
+          },
+          "cc": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "description": "Почтовый адрес получателя копии."
+            },
+            "description": "Полный список адресатов в копии."
+          },
+          "bcc": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "description": "Почтовый адрес получателя скрытой копии."
+            },
+            "description": "Полный список адресатов в скрытой копии."
+          },
+          "subject": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Тема письма."
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "HTML-тело письма."
+          },
+          "attachment_stids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "description": "STID вложения."
+            },
+            "description": "Полный список STID ранее загруженных вложений."
+          },
+          "existing_attachments": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "mid": {
+                  "type": "string",
+                  "description": "MID письма или черновика, содержащего вложение."
+                },
+                "hid": {
+                  "type": "string",
+                  "description": "HID вложения в исходном письме или черновике."
+                }
+              },
+              "required": [
+                "mid",
+                "hid"
+              ],
+              "description": "Ссылка на вложение из существующего письма или черновика."
+            },
+            "description": "Полный список вложений из существующих писем или черновиков."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "draft_mid"
+        ]
+      }
+    },
+    {
+      "name": "mail.read_message",
+      "description": "Возвращает текстовые части указанного письма. Если is_markdown=true, содержимое каждой части возвращается в формате markdown. Если параметр не передан или равен false, содержимое возвращается в формате html. Не отмечает письмо как прочитанное.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_markdown": {
+            "type": "boolean",
+            "description": "Если true, текстовые части письма возвращаются в формате Markdown. По умолчанию возвращается HTML."
+          },
+          "message_id": {
+            "type": "string",
+            "description": "Идентификатор письма."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "message_id"
+        ]
+      }
+    },
+    {
+      "name": "mail.get_message",
+      "description": "Возвращает сведения о письме: тему, отправителя, получателей и вложения с временными ссылками для скачивания. Не возвращает тело письма.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "Идентификатор письма."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "message_id"
+        ]
+      }
+    },
+    {
+      "name": "mail.delete_message",
+      "description": "Перемещает письма в папку «Удаленные». Перед вызовом получи подтверждение пользователя на удаление выбранных писем. Передайте хотя бы один из массивов: message_ids для отдельных писем или thread_ids для цепочек. Письма, уже находящиеся в папке «Удаленные», повторно не удаляются. Успешный ответ не содержит тела.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "description": "Идентификатор письма."
+            },
+            "minItems": 1,
+            "maxItems": 100,
+            "description": "Идентификаторы писем."
+          },
+          "thread_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "description": "Идентификатор цепочки писем."
+            },
+            "minItems": 1,
+            "maxItems": 100,
+            "description": "Идентификаторы цепочек писем."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "mail.add_message_labels",
+      "description": "Добавляет указанные метки к письмам. Передайте хотя бы один из массивов: message_ids для отдельных писем или thread_ids для цепочек. Успешный ответ не содержит тела.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "description": "Идентификатор письма."
+            },
+            "minItems": 1,
+            "maxItems": 100,
+            "description": "Идентификаторы писем."
+          },
+          "thread_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "description": "Идентификатор цепочки писем."
+            },
+            "minItems": 1,
+            "maxItems": 100,
+            "description": "Идентификаторы цепочек писем."
+          },
+          "label_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "description": "Идентификатор метки."
+            },
+            "maxItems": 100,
+            "description": "Идентификаторы меток."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "label_ids"
+        ]
+      }
+    },
+    {
+      "name": "mail.remove_message_labels",
+      "description": "Снимает указанные метки с писем. Передайте хотя бы один из массивов: message_ids для отдельных писем или thread_ids для цепочек. Успешный ответ не содержит тела.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "description": "Идентификатор письма."
+            },
+            "minItems": 1,
+            "maxItems": 100,
+            "description": "Идентификаторы писем."
+          },
+          "thread_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "description": "Идентификатор цепочки писем."
+            },
+            "minItems": 1,
+            "maxItems": 100,
+            "description": "Идентификаторы цепочек писем."
+          },
+          "label_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "description": "Идентификатор метки."
+            },
+            "maxItems": 100,
+            "description": "Идентификаторы меток."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "label_ids"
+        ]
+      }
+    },
+    {
+      "name": "mail.move_messages",
+      "description": "Перемещает письма в указанную папку. Передайте хотя бы один из массивов: message_ids для отдельных писем или thread_ids для цепочек. Успешный ответ не содержит тела.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "description": "Идентификатор письма."
+            },
+            "minItems": 1,
+            "maxItems": 100,
+            "description": "Идентификаторы писем."
+          },
+          "thread_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "description": "Идентификатор цепочки писем."
+            },
+            "minItems": 1,
+            "maxItems": 100,
+            "description": "Идентификаторы цепочек писем."
+          },
+          "destination_folder_id": {
+            "type": "string",
+            "description": "Идентификатор папки, в которую перемещаются письма."
+          },
+          "destination_tab_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "relevant",
+              "news",
+              "social",
+              null
+            ],
+            "description": "Тип категории письма.\n\nВозможные значения:\n\n* `relevant` — релевантные письма;\n* `news` — рассылки и новости;\n* `social` — письма из социальных сетей.\n"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "destination_folder_id"
+        ]
+      }
+    }
+  ]
+}

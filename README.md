@@ -61,4 +61,4 @@ SQLite stores only operation IDs, digests, state, expiry and Message-ID. Draft b
 python scripts/check.py
 ```
 
-CI runs synthetic pytest, Ruff and MyPy on Ubuntu with Python 3.12 and 3.13 and on Windows with Python 3.13. It does not use real credentials, send mail, or verify a live Yandex account, attachment URL, or ChatGPT connection. The official Yandex Mail tool descriptions and input schemas are passed through at runtime; live schemas and reply metadata remain unverified until authorized account acceptance.
+CI runs synthetic pytest, Ruff and MyPy on Ubuntu with Python 3.12 and 3.13 and on Windows with Python 3.13. It does not use real credentials or send mail. A live authenticated tool listing and all 13 schemas were captured in `docs/research/live-yandex-mcp-schemas.json`; search was verified against the live `subject_query` contract. Reading and attachment retrieval still require a matching synthetic message in the personal test mailbox. ChatGPT Sites and SMTP authorization are not configured or verified.

@@ -1,23 +1,22 @@
-# EM-000 Live Integration Preparation — Handoff
+# EM-000 Live Acceptance — Handoff
 
 ## Current state
 
-- Working branch: `codex/em-000-technical-spike`; preserve history and do not merge or start EM-001.
-- Current source changes include the final review fixes, non-echoing PowerShell stdin token import, optional expiry metadata, and nested MCP status extraction for auth invalidation.
-- Local Windows 11 / Python 3.13.2 `scripts/check.py`: 68 passed, Ruff clean, MyPy clean. GitHub Actions run [48353651660](https://github.com/nsnasyjrov/easy-mail/actions/runs/48353651660) passed on Ubuntu Python 3.12/3.13 and Windows Python 3.13; all three jobs passed pytest, Ruff and MyPy.
-- Project `.venv` and CLI are installed. The old MCP credential is compromised and its local Credential Manager entry has been deleted; remote revocation at Yandex is still required. SMTP OAuth and `YANDEX_EMAIL` are not configured. No message content was read and no SMTP submission occurred.
-- Python Windows `getpass.win_getpass` reads console characters via `msvcrt.getwch()` rather than the shell line editor; clipboard paste behavior can depend on terminal handling. The explicit `--stdin` mode reads a PowerShell pipe only, refuses a TTY, and prints no token. User reports a one-off direct pipe successfully listed 13 tools, but that token was disclosed and is not accepted as current evidence. Actual schemas were not retained.
-- Approval preview sanitizes terminal controls and bidirectional formatting. Address extraction uses the structured email header parser and rejects malformed, empty, or multi-address values.
+- Branch: `codex/em-000-technical-spike`; latest committed base was `c70976580db040214baf68f61d767738b64fca8c`. Worktree contains an adapter compatibility fix, live schema capture and acceptance notes. Do not merge or start EM-001.
+- Windows Credential Manager token read and authenticated Yandex MCP access succeeded. Token value was never disclosed. Token expiry is provider-validated because Yandex supplied no lifetime.
+- Official MCP returned 13 tools, full descriptions and `inputSchema`; captured in `docs/research/live-yandex-mcp-schemas.json`. Live search showed `subject_query`, so the adapter maps the generic search string accordingly.
+- Latencies: authenticated tool listing 575.7 / 514.4 / 605.1 ms (mean 565.1 ms); exact-marker search 1716.4 ms, successful with zero matches.
+- Synthetic `.eml` and XLSX are locally prepared at `artifacts/live-acceptance/EM000-LIVE-20261209T172005Z-E95850/`. XLSX SHA-256 is `81d2d8f81d849ba4589ddcf270e838a2c4794d02c23767e2c0e3d4e934421988`. Recipient remains a placeholder. No mailbox mutation or SMTP submission occurred.
+- Targeted `tests/test_yandex_adapter.py`: 8 passed. Full `scripts/check.py`: 69 passed; Ruff and MyPy passed.
 
-## Live blockers and next action
+## Remaining work
 
-1. User obtains a replacement token, copies only `access_token`, then runs `Get-Clipboard -Raw | ./.venv/Scripts/easy-mail.exe auth mcp set --stdin` from repo-root PowerShell. Add `--expires-in <seconds>` only if Yandex supplies a lifetime; otherwise use the explicit provider-validation policy.
-2. Verify Credential Manager round trip without outputting values, then list actual schemas and measure live calls. User must provide the synthetic message marker and attachment reference/hash; do not search the general mailbox.
-3. Perform read-only search/read/metadata/attachment retrieval and hash comparison. No message changes or sends.
-4. SMTP OAuth remains separate; `easy-mail verify-smtp` checks AUTH only if configured.
+1. User places the prepared test email in the personal test mailbox. Then run only the exact-marker search, read, metadata and bounded attachment retrieval/hash check. Do not search general mail or modify messages.
+2. Sites list currently shows no owned Site. A private Sites MCP plugin is technically supported and Sites authenticates requests, but provisioning/publishing is not read-only and the hosted Worker cannot read Windows Credential Manager. Obtain authorization before creating/publishing a Site or copying a Yandex token into hosted runtime secrets. Verify a real ChatGPT tool call before claiming connection.
+3. Configure SMTP OAuth only if the user requests it; run `easy-mail verify-smtp` without sending.
 
-## Verification notes
+## Verification
 
-- Use `python scripts/check.py` from the activated project environment for pytest, Ruff, and MyPy.
-- `easy-mail --help` confirms the installed CLI entry point. MCP protocol and authorization scenarios run under synthetic tests. The production server process was not launched because startup initializes durable local approval-channel state.
-- ChatGPT-to-local route remains blocked: Easy Finance is an App-backed private personal plugin with an opaque app binding, not a reusable endpoint. No changes to Easy Finance, public listener/tunnel, or paid infrastructure. Never include OAuth values in chat, logs, docs, or Git.
+- Run `python scripts/check.py` from the project environment before handoff.
+- Keep `artifacts/live-acceptance/` local and untracked. Never print tokens, mailbox contents, or attachment bytes.
+- No changes to Easy Finance, no public listener/tunnel, no paid infrastructure, no merge.

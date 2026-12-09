@@ -1,33 +1,27 @@
 # EM-000 Status
 
-**State:** The prior MCP token is compromised, must be revoked at Yandex, and has been removed from the local Credential Manager. User-reported direct connection listed 13 tools, but it bypassed Credential Manager and used the compromised token. A replacement token is needed before protected mail reads.
+**State:** Authenticated read-only access to the official Yandex Mail MCP is confirmed through the token in Windows Credential Manager. The synthetic message is not yet in the mailbox, so read and attachment acceptance are waiting on a user-side test message. ChatGPT Sites route is feasible but not configured or published.
 
-## This iteration
+## Live acceptance completed
 
-- Fixed outbox draft accounting so every send outcome forgets a draft exactly once; success and sender/journal error regressions assert pending memory returns to zero.
-- Sanitized approval preview output against terminal controls, bidi formatting and injected line breaks; all material fields remain explicit.
-- Replaced regex sender extraction with RFC email header parsing and fail-closed handling for malformed or ambiguous address lists.
-- Added Windows Python 3.13 to CI and a synthetic Windows keyring backend guard test.
-- Hardened token input/provider handling: non-printable or non-ASCII values are rejected, and malformed stored values are cleared without disclosure.
-- Added explicit non-echoing `--stdin` token import for PowerShell clipboard pipes and optional `--expires-in`; omitted expiry uses a provider-validation-only policy.
-- Fixed HTTP status extraction from nested MCP transport exception groups so provider 401/403 responses invalidate credentials.
-- Updated docs and acceptance matrix. Full local check after these changes: 68 tests passed, Ruff clean and MyPy clean on Windows 11 / Python 3.13.2.
-- GitHub Actions run [48353651660](https://github.com/nsnasyjrov/easy-mail/actions/runs/48353651660) passed on Ubuntu Python 3.12/3.13 and Windows Python 3.13; pytest, Ruff and MyPy passed in all jobs.
+- Credential Manager round trip succeeded. The token was inspected only as booleans; it was not printed. No provider expiry was supplied, so the explicit provider-validation policy is active.
+- Authenticated `tools/list` succeeded three times and returned all 13 official tools with descriptions and `inputSchema`; the current full response is retained in [live schemas](docs/research/live-yandex-mcp-schemas.json).
+- Successful tool-list latency: 575.7, 514.4 and 605.1 ms; mean 565.1 ms. An exact-marker `mail.search_messages` call succeeded in 1716.4 ms and returned zero matches.
+- The live `mail.search_messages` schema uses `subject_query`; the adapter previously sent `query`. The adapter now maps the generic search string to the supported `subject_query` parameter. A synthetic contract regression test passes (8 adapter tests total).
+- Current worktree verification: `python scripts/check.py` — 69 tests passed; Ruff and MyPy passed.
+- Prepared a local synthetic message and XLSX under `artifacts/live-acceptance/EM000-LIVE-20261209T172005Z-E95850/`. XLSX SHA-256: `81d2d8f81d849ba4589ddcf270e838a2c4794d02c23767e2c0e3d4e934421988`. The `.eml` has a placeholder recipient and was not sent or uploaded.
+- No message was read, changed, deleted, drafted, or sent. No attachment download has occurred.
 
-## Environment and integration
+## ChatGPT plugin route
 
-- Project `.venv` is installed; `easy-mail` CLI is present and `--help` works. Dependencies include `mcp 1.30.0`, `keyring 25.6.0`, `httpx 0.29.0`, and `pydantic 2.11.4`.
-- Earlier local Credential Manager read showed a saved value with non-printable ASCII control characters; its value was never printed. Authenticated `initialize` returned empty HTTP 400 in about 591 ms, and unauthenticated tool access returned HTTP 401. The local credential entry was then deleted and verified absent; remote revocation at Yandex remains required. A later successful 13-tool listing was reported by the user from a direct PowerShell pipeline, bypassing Credential Manager; it has not been independently repeated and its schemas were not retained.
-- `YANDEX_EMAIL`, SMTP OAuth, and the gateway token are not configured. MCP process startup was not run because it writes durable local approval-channel state; the protocol and authorization scenarios are covered by synthetic MCP tests.
-- Official Yandex documentation describes the Mail MCP as preview and lists read and mutation tools, while stating that send is unsupported. User reports 13 live tools, but their actual schemas were not retained in this session. Search/read/attachment checks await a fresh Credential Manager token plus the synthetic message marker and attachment reference/hash.
-- Easy Finance is an existing private, App-backed personal plugin. Its manifest maps to an opaque app binding; permissions currently allow all actions for that plugin. No Easy Finance settings or files were changed. Its connector cannot be reused as a generic Easy Mail MCP route. No authenticated ChatGPT-to-local route is available without a trusted transport; no tunnel or public endpoint was created.
-- SMTP OAuth has not been configured; `verify-smtp` was not run. No SMTP DATA or real message was submitted.
+- Sites can provision an owner-private MCP plugin. Its hosted MCP endpoint is authenticated by Sites, and the server receives a verified user identity. The Sites MCP server would need an allowlist limited to Yandex read operations.
+- No Sites project currently exists in the account. Creating/publishing one is not a read-only operation. A hosted Worker cannot use the token currently held in Windows Credential Manager; a hosted route would require a separately authorized runtime secret or another trusted bridge. Neither has been configured. No Easy Finance project or settings were changed.
+- Therefore ChatGPT tool invocation is **not verified**. Do not treat the Site/plugin as connected until a tool call succeeds in ChatGPT.
 
-## Required user setup for live acceptance
+## Remaining blockers
 
-1. Copy only `access_token` to the clipboard. From PowerShell at the repository root, run `Get-Clipboard -Raw | ./.venv/Scripts/easy-mail.exe auth mcp set --stdin`. It rejects interactive stdin, echoes no token, and rejects control characters. Add `--expires-in <seconds>` only if a provider lifetime is known; otherwise omit it.
-2. Set `YANDEX_EMAIL` locally to the personal test mailbox, then create or receive a synthetic message with a unique marker and a harmless attachment in that account.
-3. Return only that MCP token setup is complete, the marker, and the attachment's expected SHA-256 (or a local reference to the original file). Then live read-only acceptance can proceed.
-4. SMTP authorization is separate: configure its token using `easy-mail auth smtp set`, then request/run `easy-mail verify-smtp`. It performs AUTH only. Do not enable sending or send a test email as part of this stage.
+1. User must manually place the prepared `.eml` (after replacing its placeholder recipient) into the personal test mailbox, or send an equivalent test message with the exact marker and attached XLSX. Then read-only search/read/metadata/attachment hash checks can run. This assistant will not create or send the message.
+2. Before provisioning a private Sites MCP plugin, decide whether to authorize storing a Yandex read-only token as a hosted Site secret. This moves the token beyond local Credential Manager. Site creation and publication are also outside the current read-only permission.
+3. SMTP OAuth/`verify-smtp` remains unconfigured and untested. No SMTP operation was attempted.
 
 See [acceptance matrix](docs/specs/EM-000-technical-spike.md), [security model](docs/security.md), and [handoff](HANDOFF.md).

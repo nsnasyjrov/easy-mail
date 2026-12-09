@@ -87,6 +87,18 @@ async def test_arguments_follow_discovered_tool_schema():
 
 
 @pytest.mark.asyncio
+async def test_generic_search_query_adapts_to_official_yandex_subject_query():
+    client = FakeClient([ToolSpec("mail.search_messages", {"subject_query": {}, "limit": {}})])
+    adapter = YandexMailAdapter(client)
+
+    await adapter.search_messages("unique-synthetic-marker", limit=5)
+
+    assert client.calls == [
+        ("mail.search_messages", {"subject_query": "unique-synthetic-marker", "limit": 5})
+    ]
+
+
+@pytest.mark.asyncio
 async def test_schema_adaptation_works_over_real_mcp_session():
     server = FastMCP("Yandex synthetic server")
     observed = {}
