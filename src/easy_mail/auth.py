@@ -55,6 +55,11 @@ class OAuthTokenProvider:
         access_token = self.store.get(f"{self.token_name}_access_token")
         if not access_token:
             raise RuntimeError(f"{self.token_name} authorization is not configured")
+        if not _is_valid_access_token(access_token):
+            self.invalidate()
+            raise RuntimeError(f"{self.token_name} authorization is malformed; reconnect required")
+        if self.store.get(f"{self.token_name}_expiry_policy") == "provider":
+            return access_token
         expires_at = self.store.get(f"{self.token_name}_expires_at")
         try:
             if expires_at and datetime.fromisoformat(expires_at) > datetime.now(UTC):
@@ -69,19 +74,22 @@ class OAuthTokenProvider:
 
 
 def set_oauth_token(
-    store: SecretStore, token_name: str, access_token: str, expires_in: int
+    store: SecretStore, token_name: str, access_token: str, expires_in: int | None
 ) -> None:
-    if not access_token or any(char in access_token for char in ("\x00", "\r", "\n")):
+    if not _is_valid_access_token(access_token):
         raise ValueError("OAuth access token is invalid")
-    if expires_in <= 0:
+    if expires_in is not None and expires_in <= 0:
         raise ValueError("OAuth token lifetime must be positive")
     delete_oauth_token(store, token_name)
     try:
         store.set(f"{token_name}_access_token", access_token)
-        store.set(
-            f"{token_name}_expires_at",
-            (datetime.now(UTC) + timedelta(seconds=expires_in)).isoformat(),
-        )
+        if expires_in is None:
+            store.set(f"{token_name}_expiry_policy", "provider")
+        else:
+            store.set(
+                f"{token_name}_expires_at",
+                (datetime.now(UTC) + timedelta(seconds=expires_in)).isoformat(),
+            )
     except Exception:
         try:
             delete_oauth_token(store, token_name)
@@ -91,5 +99,12 @@ def set_oauth_token(
 
 
 def delete_oauth_token(store: SecretStore, token_name: str) -> None:
-    for suffix in ("access_token", "expires_at", "refresh_token"):
+    for suffix in ("access_token", "expires_at", "refresh_token", "expiry_policy"):
         store.delete(f"{token_name}_{suffix}")
+
+
+def _is_valid_access_token(access_token: str) -> bool:
+    return bool(access_token) and all(
+        char.isascii() and char.isprintable() and not char.isspace()
+        for char in access_token
+    )

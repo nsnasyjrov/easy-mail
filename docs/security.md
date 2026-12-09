@@ -16,7 +16,7 @@ SQLite stores no message bodies, attachments or tokens. Drafts are held in memor
 
 ## OAuth lifecycle
 
-Access tokens are stored in Windows Credential Manager with expiry metadata. `easy-mail auth mcp/smtp set` accepts `expires_in` seconds and clears previous linked token fields before storing a new token. The supported lifecycle is manual reconnect: refresh tokens are not used; expiry or provider authorization failure deletes the access token and expiry, then requires reconnect. Delete actions clear all linked fields. The implementation never places token values in its own exception messages or logs.
+Access tokens are stored in Windows Credential Manager. `easy-mail auth mcp/smtp set` accepts printable ASCII token text, either via hidden `getpass` input or an explicit non-interactive `--stdin` pipe; stdin mode refuses a TTY and never echoes the token. Use `--expires-in` when the provider supplies a lifetime. If omitted, an explicit provider-validation policy is stored, and the token is invalidated on provider rejection; this does not assert a provider expiry. Installing a token clears previous linked token fields before storing the new value. Refresh tokens are not used. Delete actions clear all linked fields. The implementation never places token values in its own exception messages or logs.
 
 ## Attachment and MIME handling
 

@@ -4,6 +4,7 @@ import argparse
 import getpass
 import os
 import secrets
+import sys
 from collections.abc import Callable
 from unicodedata import category
 
@@ -29,6 +30,10 @@ def main() -> None:
     )
     auth.add_argument("kind", choices=("mcp", "smtp"))
     auth.add_argument("action", choices=("set", "delete"))
+    auth.add_argument(
+        "--stdin", action="store_true", dest="token_from_stdin", help="read token from a pipe"
+    )
+    auth.add_argument("--expires-in", type=int, help="optional provider token lifetime in seconds")
     gateway_auth = subparsers.add_parser("auth-gateway", help="configure local HTTP bearer token")
     gateway_auth.add_argument("action", choices=("set", "delete"))
     subparsers.add_parser("verify-smtp", help="check SMTP authorization without sending")
@@ -41,16 +46,20 @@ def main() -> None:
     if args.command == "auth":
         store = WindowsKeyringStore()
         if args.action == "set":
-            token = getpass.getpass("Yandex OAuth access token: ").strip()
+            if args.token_from_stdin:
+                if sys.stdin.isatty():
+                    parser.error("--stdin requires a pipe; do not type the token into the console")
+                token = sys.stdin.read().strip()
+            else:
+                token = getpass.getpass("Yandex OAuth access token: ").strip()
             if not token:
                 parser.error("token may not be empty")
+            if args.expires_in is not None and args.expires_in <= 0:
+                parser.error("expires_in must be a positive number of seconds")
             try:
-                expires_in = int(input("Yandex expires_in seconds: ").strip())
-            except ValueError:
-                parser.error("expires_in must be a positive number of seconds")
-            if expires_in <= 0:
-                parser.error("expires_in must be a positive number of seconds")
-            set_oauth_token(store, f"yandex_{args.kind}", token, expires_in)
+                set_oauth_token(store, f"yandex_{args.kind}", token, args.expires_in)
+            except ValueError as exc:
+                parser.error(str(exc))
             print(f"Stored {args.kind} token in Windows Credential Manager.")
         else:
             delete_oauth_token(store, f"yandex_{args.kind}")

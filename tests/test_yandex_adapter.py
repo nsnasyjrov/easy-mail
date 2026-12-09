@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 from mcp.server.fastmcp import FastMCP
 from mcp.shared.memory import create_connected_server_and_client_session
 
-from easy_mail.yandex_mcp import YandexMailAdapter, YandexMailError
+from easy_mail.yandex_mcp import YandexMailAdapter, YandexMailError, _http_status_code
 
 
 class FakeClient:
@@ -24,6 +26,25 @@ class ToolSpec:
     def __init__(self, name, properties):
         self.name = name
         self.inputSchema = {"properties": properties}
+
+
+def test_http_status_is_found_inside_mcp_exception_group():
+    class HttpFailure(Exception):
+        response = SimpleNamespace(status_code=401)
+
+    error = ExceptionGroup("transport errors", [RuntimeError(), HttpFailure()])
+
+    assert _http_status_code(error) == 401
+
+
+def test_ambiguous_statuses_inside_exception_group_fail_closed():
+    class HttpFailure(Exception):
+        def __init__(self, status):
+            self.response = SimpleNamespace(status_code=status)
+
+    error = ExceptionGroup("transport errors", [HttpFailure(401), HttpFailure(403)])
+
+    assert _http_status_code(error) is None
 
 
 @pytest.mark.asyncio

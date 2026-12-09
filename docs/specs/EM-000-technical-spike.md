@@ -31,9 +31,10 @@ Local Yandex Mail read/search/attachment access and guarded SMTP send through a 
 | Yandex runtime tools preserve descriptions/schema | Pass synthetically | Synthetic FastMCP tool schema is discovered and adapted through actual MCP session. Live Yandex schema unavailable. |
 | Reply headers | Partial | Explicit top-level schema is parsed; Reply-To/References honored and recursive spoof fields/missing headers rejected. Real Yandex output shape is not published/verified; live reply preparation remains blocked pending acceptance. |
 | Attachment restrictions | Pass synthetically | Mock HTTP transport verifies trusted HTTPS download, untrusted host rejection and 20 MiB cap. Real Yandex links not checked. |
-| OAuth lifecycle and token hygiene | Partial | Manual expiry/reconnect invalidation tested; live token expiration/revocation is unverified. No refresh flow. |
+| Windows clipboard token import | Pass synthetically | CLI reads a piped token without echo, refuses TTY stdin, and validates printable ASCII. User reported a PowerShell pipe connected to 13 tools; that used a compromised token and was not independently repeated. |
+| OAuth lifecycle and token hygiene | Partial | Local expiry and explicit provider-validation-only lifetime are tested; malformed stored tokens fail closed and clear. Nested MCP HTTP 401/403 exceptions invalidate credentials. Live replacement-token validity/revocation is unverified. No refresh flow. |
 | Windows-specific behavior | Pass locally | Full check suite ran on Windows 11 / Python 3.13.2; synthetic keyring guard test is included. |
-| GitHub Actions | Pass | Run [48347500643](https://github.com/nsnasyjrov/easy-mail/actions/runs/48347500643): Ubuntu Python 3.12/3.13 and Windows Python 3.13; pytest, Ruff and MyPy passed in all jobs. |
+| GitHub Actions | Pending | Previous run [48347860652](https://github.com/nsnasyjrov/easy-mail/actions/runs/48347860652) passed on Ubuntu Python 3.12/3.13 and Windows Python 3.13; new stdin/expiry/error-group changes await CI. |
 | Easy Finance plugin availability | Partial / independent | Existing personal Easy Finance tool answered a read-only sync-status call (`status=partial`, `sync_state=completed`). No Easy Mail route/integration confirmed and plugin was not changed. |
 | Real email delivery | Not run by design | No real messages, credentials, corporate account or SMTP submission used. |
 | ChatGPT trusted MCP/tunnel connection | Blocked | Easy Finance is an App-backed private personal plugin with an opaque app binding; its manifest is only a binding reference, not a reusable MCP endpoint. No trusted route to this local server or existing authenticated tunnel is available. Creating a public endpoint/tunnel is out of scope. ChatGPT read-only calls have not been made. |
@@ -48,8 +49,9 @@ The checks use synthetic SMTP transports, in-memory MCP sessions, a temporary SQ
 
 ## Live acceptance blockers
 
-1. Store a personal Yandex MCP token and configure the test mailbox locally; verify MCP tool schemas and mailbox operations without sending.
-2. Verify actual `mail.get_message` reply metadata and update the narrow parser only against observed official response structure.
-3. Run SMTP `AUTH` verification on the personal account; no mail submission is part of this acceptance.
-4. An authenticated, non-public ChatGPT-to-local route is required before read-only calls can be made from ChatGPT. The existing Easy Finance App binding is not transferable and was not changed.
-5. Reconcile any `unknown` send by inspecting Sent manually; do not retry automatically.
+1. Replace the compromised MCP token using the non-echoing PowerShell stdin import, then verify the Credential Manager round trip and capture live schemas.
+2. Provide the unique marker and expected hash/reference for the synthetic test message and attachment. Then run read-only search, read, metadata, download, and hash comparison.
+3. Verify actual `mail.get_message` reply metadata and update the narrow parser only against observed official response structure.
+4. Run SMTP `AUTH` verification on the personal account; no mail submission is part of this acceptance.
+5. An authenticated, non-public ChatGPT-to-local route is required before read-only calls can be made from ChatGPT. The existing Easy Finance App binding is not transferable and was not changed.
+6. Reconcile any `unknown` send by inspecting Sent manually; do not retry automatically.

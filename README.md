@@ -20,7 +20,13 @@ easy-mail auth mcp set
 easy-mail auth smtp set
 ```
 
-Each token command prompts without echo. Enter the token lifetime in seconds from Yandex's `expires_in`; this spike uses manual reconnect after expiration or revocation and does not store or refresh refresh-tokens. The MCP token comes from the official [Yandex Mail MCP setup page](https://yandex.ru/dev/yandex-360/mcp/ru/mail). The SMTP token must include the provider's SMTP permission. Delete tokens and expiry metadata with `easy-mail auth mcp delete` or `easy-mail auth smtp delete`.
+Each token command prompts without echo and accepts printable ASCII token text only. On Windows, `getpass` reads characters through `msvcrt.getwch()`, which can bypass terminal paste handling. For clipboard import, pipe clipboard text to the explicit stdin mode; it refuses interactive stdin and never echoes the value:
+
+```powershell
+Get-Clipboard -Raw | ./.venv/Scripts/easy-mail.exe auth mcp set --stdin
+```
+
+Add `--expires-in <seconds>` when the provider supplies a lifetime. If omitted, Easy Mail records an explicit provider-validation policy and relies on provider rejection/revocation; this does not promise that the token stays valid. Tokens remain manually reconnectable, refresh tokens are not used, and delete commands clear all linked metadata. The MCP token comes from the official [Yandex Mail MCP setup page](https://yandex.ru/dev/yandex-360/mcp/ru/mail). The SMTP token must include the provider's SMTP permission. Delete tokens and expiry metadata with `easy-mail auth mcp delete` or `easy-mail auth smtp delete`.
 
 `get_mail_status` reports token presence, not live validity. `easy-mail verify-smtp` checks TLS and SMTP AUTH without submitting a message. Live mailbox access still requires a user-authorized account.
 

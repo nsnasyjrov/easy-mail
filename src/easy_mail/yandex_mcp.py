@@ -131,10 +131,7 @@ class RemoteYandexMailClient:
                     return await session.call_tool(name, arguments)
         except Exception as exc:
             # Library exceptions may include request URLs and headers; keep tool errors generic.
-            status_code = getattr(exc, "status_code", None)
-            if status_code is None:
-                error_response = getattr(exc, "response", None)
-                status_code = getattr(error_response, "status_code", None)
+            status_code = _http_status_code(exc)
             if status_code in (401, 403):
                 invalidate = getattr(self.token_provider, "invalidate", None)
                 if callable(invalidate):
@@ -146,6 +143,22 @@ class RemoteYandexMailClient:
 
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
         return await self._request("call", name, arguments)
+
+
+def _http_status_code(error: BaseException) -> int | None:
+    if isinstance(error, BaseExceptionGroup):
+        nested_codes = {
+            code
+            for nested in error.exceptions
+            if (code := _http_status_code(nested)) is not None
+        }
+        return next(iter(nested_codes)) if len(nested_codes) == 1 else None
+    status_code = getattr(error, "status_code", None)
+    if isinstance(status_code, int):
+        return status_code
+    response = getattr(error, "response", None)
+    response_status = getattr(response, "status_code", None)
+    return response_status if isinstance(response_status, int) else None
 
 
 def _find_attachments(value: Any) -> list[Mapping[str, Any]]:
