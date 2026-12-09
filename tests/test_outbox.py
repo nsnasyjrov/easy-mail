@@ -45,6 +45,39 @@ def test_send_requires_confirmation_and_is_single_use(tmp_path):
     assert sender.calls == 1
 
 
+def test_successful_send_releases_all_accounted_memory(tmp_path):
+    service, _sender = make_service(tmp_path)
+    preview = service.prepare(
+        EmailDraft(to=["recipient@example.test"], subject="Report", body="Done")
+    )
+    service.approve_local(preview.operation_id, preview.digest)
+
+    service.send(preview.operation_id)
+
+    assert service.pending_draft_count == 0
+    assert service._pending_bytes == 0
+
+
+def test_sender_error_releases_all_accounted_memory(tmp_path):
+    class BrokenSender(Sender):
+        def send(self, draft: EmailDraft) -> str:
+            self.calls += 1
+            raise RuntimeError("synthetic sender failure")
+
+    journal = OutboxJournal(tmp_path / "outbox.sqlite3")
+    service = OutboxService(journal, BrokenSender())
+    preview = service.prepare(
+        EmailDraft(to=["recipient@example.test"], subject="Report", body="Done")
+    )
+    service.approve_local(preview.operation_id, preview.digest)
+
+    with pytest.raises(RuntimeError, match="synthetic sender failure"):
+        service.send(preview.operation_id)
+
+    assert service.pending_draft_count == 0
+    assert service._pending_bytes == 0
+
+
 def test_confirmation_is_bound_to_exact_draft(tmp_path):
     service, _ = make_service(tmp_path)
     preview = service.prepare(
@@ -251,6 +284,8 @@ def test_sqlite_failure_after_smtp_acceptance_keeps_unknown_recovery_identity(
     assert sender.calls == 1
     assert service._journal.get(preview.operation_id).state == OperationState.SENDING
     assert service._journal.get(preview.operation_id).message_id == preview.message_id
+    assert service.pending_draft_count == 0
+    assert service._pending_bytes == 0
     service._journal.close()
     recovered = OutboxJournal(tmp_path / "outbox.sqlite3")
     assert recovered.get(preview.operation_id).state == OperationState.UNKNOWN

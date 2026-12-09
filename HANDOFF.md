@@ -1,22 +1,22 @@
-# EM-000-R1 Handoff
+# EM-000 Live Integration Preparation — Handoff
 
-## State
+## Current state
 
-Independent review remediation is implemented in `codex/em-000-technical-spike`. Do not rewrite history, merge, change the default branch, or begin EM-001 without the user's direction. No live mailbox or send was used.
+- Working branch: `codex/em-000-technical-spike`; preserve history and do not merge or start EM-001.
+- Current source changes fix draft memory accounting, safe CLI preview rendering, strict parsed mailbox selection, and add Windows CI coverage.
+- Local Windows 11 / Python 3.13.2 `scripts/check.py`: 58 passed, Ruff clean, MyPy clean. Updated GitHub Actions has Ubuntu Python 3.12/3.13 plus Windows Python 3.13; remote status is pending after push.
+- Project `.venv` and `easy-mail` CLI are installed. No Yandex/SMTP OAuth token or `YANDEX_EMAIL` is configured. No real mail or SMTP submission occurred.
+- Approval preview sanitizes terminal controls and bidirectional formatting. Address extraction uses the structured email header parser and rejects malformed, empty, or multi-address values.
 
-## Local implementation
+## Live blockers and next action
 
-SMTP AUTH now uses the stdlib callback contract. A local CLI approval channel is separate from MCP; send remains off by default. HTTP requires loopback Bearer auth. The outbox persists Message-ID before DATA, commits expiration, uses single-process ownership, and never retries unknown outcomes. Runtime Yandex tool schemas are retained. OAuth uses manual reconnect.
+1. User stores the personal Yandex MCP OAuth token locally with `.\.venv\Scripts\easy-mail.exe auth mcp set` in PowerShell; token entry is hidden. Configure `YANDEX_EMAIL` to the personal test mailbox and provide a synthetic message marker plus expected attachment SHA-256. Do not send corporate mail.
+2. Then run authenticated read-only MCP acceptance: live tool schemas, synthetic search/read, header shape, attachment bytes and hash comparison. Update adapter only from observed response structure.
+3. User separately stores SMTP OAuth with `easy-mail auth smtp set`, then perform `easy-mail verify-smtp`. AUTH check sends no email. A separate explicit agreement is required before any SMTP submission.
+4. No authenticated ChatGPT-to-local route currently exists. Easy Finance is an App-backed private personal plugin with an opaque platform app binding; its manifest is not a reusable MCP endpoint. ChatGPT-only read access is therefore not enabled. No changes were made to Easy Finance, no public listener/tunnel exists, and no paid infrastructure was created.
 
-## Verification state
+## Verification notes
 
-See the updated acceptance matrix in `docs/specs/EM-000-technical-spike.md`. Local `scripts/check.py` completed with 48 passing tests, Ruff clean and MyPy clean. GitHub Actions run [48333766907](https://github.com/nsnasyjrov/easy-mail/actions/runs/48333766907) passed on Python 3.12 and 3.13 (pytest, Ruff, MyPy). The remediation is committed on `codex/em-000-technical-spike`; remote branch matched the local head at `ae2349cede78931936b2190524f554ce50517c05` when that run completed. The remote currently has no `main` branch; its default branch remains the existing feature branch and was not changed.
-
-## Remaining live blockers
-
-- Confirm personal Yandex OAuth consent, scopes, live tool schemas, reply metadata and attachment links.
-- Run SMTP AUTH verification against the personal account without sending mail.
-- Verify whether the chosen client can reach the authenticated loopback listener. A trusted ChatGPT connection or tunnel is not implemented.
-- The existing Easy Finance tool is callable, but Easy Mail routing through it is unconfirmed; Easy Finance was not changed.
-
-No corporate account, real message, paid infrastructure, tunnel, or public listener is authorized for this spike.
+- Use `python scripts/check.py` from the activated project environment for pytest, Ruff, and MyPy.
+- `easy-mail --help` confirms the installed CLI entry point. MCP protocol and authorization scenarios run under synthetic tests. The production server process was not launched because startup initializes durable local approval-channel state.
+- Do not claim live Yandex/SMTP/ChatGPT integration until a real authenticated tool call or AUTH check has completed. Never include OAuth values in chat, logs, docs, or Git.

@@ -5,6 +5,7 @@ import getpass
 import os
 import secrets
 from collections.abc import Callable
+from unicodedata import category
 
 from easy_mail.approval import ApprovalChannelClient, ApprovalChannelServer
 from easy_mail.auth import (
@@ -128,13 +129,37 @@ def approve_operation(
         ("Digest", preview.digest),
         ("Body", preview.body),
     ):
-        output_fn(f"{label}: {value}")
+        output_fn(f"{label}: {safe_terminal_text(value)}")
     required = f"SEND {preview.operation_id} {preview.digest}"
     if input_fn(f"Type exactly '{required}' to approve: ") != required:
         return False
     client.approve(preview.operation_id, preview.digest)
     output_fn("Local approval recorded. The MCP client may now request sending if enabled.")
     return True
+
+
+def safe_terminal_text(value: str) -> str:
+    """Keep untrusted mail data readable without terminal controls or bidi formatting."""
+    escaped: list[str] = []
+    for char in value:
+        codepoint = ord(char)
+        char_category = category(char)
+        if char == "\n":
+            escaped.append(r"\n")
+        elif char == "\r":
+            escaped.append(r"\r")
+        elif char == "\t":
+            escaped.append(r"\t")
+        elif char_category in {"Cc", "Cf", "Cs", "Zl", "Zp"}:
+            if codepoint <= 0xFF:
+                escaped.append(f"\\x{codepoint:02x}")
+            elif codepoint <= 0xFFFF:
+                escaped.append(f"\\u{codepoint:04x}")
+            else:
+                escaped.append(f"\\U{codepoint:08x}")
+        else:
+            escaped.append(char)
+    return "".join(escaped)
 
 
 if __name__ == "__main__":

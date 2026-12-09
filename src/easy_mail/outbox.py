@@ -180,7 +180,6 @@ class OutboxService:
                     self._journal.fail(operation_id)
                 except Exception:
                     pass
-                self._drafts.pop(operation_id, None)
                 self._forget(operation_id)
                 raise
             try:
@@ -188,12 +187,10 @@ class OutboxService:
             except Exception:
                 # SMTP may already have accepted the message. Keep SENDING so startup recovery
                 # turns it into UNKNOWN; the persisted Message-ID enables reconciliation.
-                self._drafts.pop(operation_id, None)
                 self._forget(operation_id)
                 raise OutboxError(
                     "SMTP accepted the message but journal completion failed"
                 ) from None
-            self._drafts.pop(operation_id, None)
             self._forget(operation_id)
             return SendResult(
                 operation_id=operation_id,

@@ -288,12 +288,25 @@ def _append_reference(references: list[str], parent_id: str) -> list[str]:
 
 
 def _extract_email(value: str) -> str:
-    import re
+    from email import policy
+    from email.headerregistry import AddressHeader
+    from email.parser import HeaderParser
+    from unicodedata import category
 
-    match = re.search(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}", value, re.I)
-    if not match:
-        raise ValueError("source sender does not contain a valid email address")
-    return match.group(0)
+    if any(category(char) in {"Cc", "Cf", "Cs"} for char in value):
+        raise ValueError("source sender does not contain a single valid email address")
+    message = HeaderParser(policy=policy.default).parsestr(f"From: {value}\n\n")
+    header = message["From"]
+    if not isinstance(header, AddressHeader):
+        raise ValueError("source sender does not contain a single valid email address")
+    header_defects: tuple[object, ...] = getattr(header, "defects", ())
+    addresses = header.addresses
+    if message.defects or header_defects or len(addresses) != 1:
+        raise ValueError("source sender does not contain a single valid email address")
+    address = addresses[0].addr_spec
+    if not address:
+        raise ValueError("source sender does not contain a single valid email address")
+    return address
 
 
 def _attachment_url(metadata: Any) -> str | None:

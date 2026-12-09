@@ -1,25 +1,28 @@
 # EM-000 Status
 
-**State:** EM-000-R1 remediation implemented locally; synthetic acceptance is pending final CI and repository checks. No live mailbox or send was used.
+**State:** Final local remediation is implemented and verified on Windows; GitHub Actions for the updated commit is pending. Live account acceptance is blocked on user setup of personal Yandex test credentials and a synthetic test message. No mail was sent.
 
-## Implemented
+## This iteration
 
-- FastMCP local stdio and loopback HTTP; HTTP requires a local Bearer token and outbound send is off by default.
-- Separate local CLI approval channel with full preview, typed operation/digest confirmation and one-time durable state transition.
-- SMTP XOAUTH2 callback follows `smtplib.SMTP.auth`, has synthetic protocol coverage, uses TLS and SMTP MIME/CRLF serialization.
-- Message-ID generated at prepare and persisted before send; digest includes sender and all content/attachment identity.
-- SQLite expiry persists on errors; single-instance OS lock protects startup recovery and sending; terminal states cannot regress.
-- Bounded in-memory draft count/size and expired draft cleanup.
-- Yandex tool descriptions and input schemas are passed through; adapter arguments are tested over an MCP session.
-- Reply parsing is top-level and strict, supports Reply-To/References and fails closed on missing headers.
-- OAuth is manual reconnect: expiry/revocation invalidates credentials; SMTP authorization can be checked without sending.
-- GitHub Actions workflow runs synthetic pytest, Ruff and MyPy on Python 3.12 and 3.13.
+- Fixed outbox draft accounting so every send outcome forgets a draft exactly once; success and sender/journal error regressions assert pending memory returns to zero.
+- Sanitized approval preview output against terminal controls, bidi formatting and injected line breaks; all material fields remain explicit.
+- Replaced regex sender extraction with RFC email header parsing and fail-closed handling for malformed or ambiguous address lists.
+- Added Windows Python 3.13 to CI and a synthetic Windows keyring backend guard test.
+- Updated docs and acceptance matrix. Full local check: 58 tests passed, Ruff clean and MyPy clean on Windows 11 / Python 3.13.2.
 
-## Not verified here
+## Environment and integration
 
-- Live Yandex OAuth consent, SMTP scope, token expiry/revocation behavior, tool schemas, reply metadata and attachment links.
-- Any actual SMTP submission, including to a personal mailbox. None was attempted.
-- ChatGPT custom MCP or trusted tunnel integration. No public port or tunnel was configured.
-- Easy Finance access from Easy Mail. The existing Easy Finance personal-plugin tool responded to a read-only sync-status query (`partial`, sync completed); this proves that the existing tool is callable in this chat, not that it can route Easy Mail MCP traffic.
+- Project `.venv` is installed; `easy-mail` CLI is present and `--help` works. Dependencies include `mcp 1.30.0`, `keyring 25.6.0`, `httpx 0.29.0`, and `pydantic 2.11.4`.
+- CLI token status check found no Yandex mailbox, MCP token, SMTP token, or gateway token configured. No token values were read or printed. MCP server process was not started because its startup writes a persistent local approval-channel secret; protocol startup and tools are covered by synthetic MCP tests.
+- Official Yandex documentation describes the Mail MCP as preview and lists read and mutation tools, while stating that send is unsupported. Runtime tool descriptions and input schemas are retained by the adapter. Live schemas and compatibility remain unverified.
+- Easy Finance is an existing private, App-backed personal plugin. Its manifest maps to an opaque app binding; permissions currently allow all actions for that plugin. No Easy Finance settings or files were changed. Its connector cannot be reused as a generic Easy Mail MCP route. No authenticated ChatGPT-to-local route is available without a trusted transport; no tunnel or public endpoint was created.
+- SMTP OAuth has not been configured; `verify-smtp` was not run. No SMTP DATA or real message was submitted.
+
+## Required user setup for live acceptance
+
+1. In PowerShell at the repository root, run `.\.venv\Scripts\easy-mail.exe auth mcp set`. Enter the token only in the hidden prompt and its `expires_in` when asked. Never paste the token into chat.
+2. Set `YANDEX_EMAIL` locally to the personal test mailbox, then create or receive a synthetic message with a unique marker and a harmless attachment in that account.
+3. Return only that MCP token setup is complete, the marker, and the attachment's expected SHA-256 (or a local reference to the original file). Then live read-only acceptance can proceed.
+4. SMTP authorization is separate: configure its token using `easy-mail auth smtp set`, then request/run `easy-mail verify-smtp`. It performs AUTH only. Do not enable sending or send a test email as part of this stage.
 
 See [acceptance matrix](docs/specs/EM-000-technical-spike.md), [security model](docs/security.md), and [handoff](HANDOFF.md).

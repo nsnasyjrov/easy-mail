@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from easy_mail.gateway import _append_reference, _parse_yandex_message
+from easy_mail.gateway import _append_reference, _extract_email, _parse_yandex_message
 
 
 def test_reply_uses_explicit_top_level_headers_and_reply_to():
@@ -39,3 +39,27 @@ def test_reply_rejects_missing_message_id():
         _parse_yandex_message(
             {"from": "author@example.test", "subject": "Report"}
         )
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("sender@example.test", "sender@example.test"),
+        ('"Doe, Jane" <jane@example.test>', "jane@example.test"),
+    ],
+)
+def test_extract_email_parses_one_complete_mailbox(value, expected):
+    assert _extract_email(value) == expected
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "first@example.test, second@example.test",
+        "attacker@example.test garbage",
+        "display name only",
+    ],
+)
+def test_extract_email_rejects_ambiguous_or_malformed_mailboxes(value):
+    with pytest.raises(ValueError, match="single valid email address"):
+        _extract_email(value)

@@ -55,4 +55,4 @@ SQLite stores only operation IDs, digests, state, expiry and Message-ID. Draft b
 python scripts/check.py
 ```
 
-CI runs synthetic pytest, Ruff and MyPy on Python 3.12 and 3.13. It does not use real credentials, send mail, or verify a live Yandex account, attachment URL, or ChatGPT connection. The official Yandex Mail tool descriptions and input schemas are passed through at runtime; live schemas and reply metadata remain unverified until authorized account acceptance.
+CI runs synthetic pytest, Ruff and MyPy on Ubuntu with Python 3.12 and 3.13 and on Windows with Python 3.13. It does not use real credentials, send mail, or verify a live Yandex account, attachment URL, or ChatGPT connection. The official Yandex Mail tool descriptions and input schemas are passed through at runtime; live schemas and reply metadata remain unverified until authorized account acceptance.
