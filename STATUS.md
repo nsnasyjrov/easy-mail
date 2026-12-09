@@ -1,6 +1,6 @@
 # EM-000 Status
 
-**State:** Live read-only acceptance against the personal Yandex test mailbox passed for search, read, metadata and attachment retrieval. A private Site-backed MCP with only `health_check` is published and installed. The actual `health_check` call from ChatGPT is still unverified because its tool is not exposed in this conversation. The Yandex token remains only in Windows Credential Manager.
+**State:** Live read-only acceptance against the personal Yandex test mailbox passed for search, read, metadata and attachment retrieval. A private Site-backed MCP with only `health_check` is published and installed. The user supplied a successful `health_check` result from a new ChatGPT chat (`structuredContent.status=ok`). This conversation's tool inventory still does not expose that plugin tool. The Yandex token remains only in Windows Credential Manager.
 
 ## Live Yandex acceptance
 
@@ -16,13 +16,13 @@
 ## ChatGPT Sites probe
 
 - Created and published a separate owner-only Site-backed MCP. Deployment succeeded with `has_mcp=true`. It exposes only `health_check`, requires the Sites-injected user identity, and has no Yandex token, mailbox access, or write tools.
-- The Site plugin is already installed in the account (`suggest_plugins` reported `already_installed`). Its permission state is “Use my default”. However, no Site plugin tool appears in the current ChatGPT tool inventory, so an actual health-check call from ChatGPT has not been observed.
+- The Site plugin is already installed in the account (`suggest_plugins` reported `already_installed`). Its permission state is “Use my default”. The user reports a successful direct ChatGPT tool call with `status: ok` and `Easy Mail MCP is healthy`; this API conversation still does not expose the tool for an independent second call.
 - The future secret and server allowlist design is documented in [Sites MCP security design](docs/research/sites-mcp-security-design.md). No token was copied to Site secrets. No Easy Finance changes, paid services or public listener were used.
 
 ## Verification and remaining blockers
 
 - Yandex adapter + attachment tests: 12 passed after the live-contract fix. `scripts/check.py`: 71 passed; Ruff and MyPy passed. GitHub Actions run [48366589904](https://github.com/nsnasyjrov/easy-mail/actions/runs/48366589904) passed on Ubuntu Python 3.12/3.13 and Windows Python 3.13 for code commit `c590ed129293c8efbd9311aeb4a9ceefc779c9ac`.
-- Need a new ChatGPT context with the installed Site plugin exposed to call `health_check`; until then plugin deployment is verified, invocation is not.
+- ChatGPT invocation is confirmed by the user-provided result; independent invocation from this conversation remains unavailable because the tool is absent from its tool inventory.
 - A future mailbox-enabled Site requires separate authorization to move a dedicated Yandex token into hosted runtime secrets. Provider-supported read-only OAuth scope was not verified. Current Site intentionally has no mailbox capability.
 - SMTP OAuth and `easy-mail verify-smtp` remain unconfigured; no email was submitted or modified.
 

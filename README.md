@@ -61,4 +61,4 @@ SQLite stores only operation IDs, digests, state, expiry and Message-ID. Draft b
 python scripts/check.py
 ```
 
-CI runs synthetic pytest, Ruff and MyPy on Ubuntu with Python 3.12 and 3.13 and on Windows with Python 3.13. It does not use real credentials or send mail. Live Yandex search, read, metadata and bounded attachment retrieval were checked against a synthetic test message; full schemas and anonymized response shapes are recorded under `docs/research/`. A separate private Site-backed MCP probe exposes only `health_check`; its actual invocation from ChatGPT and SMTP authorization remain unverified.
+CI runs synthetic pytest, Ruff and MyPy on Ubuntu with Python 3.12 and 3.13 and on Windows with Python 3.13. It does not use real credentials or send mail. Live Yandex search, read, metadata and bounded attachment retrieval were checked against a synthetic test message; full schemas and anonymized response shapes are recorded under `docs/research/`. The user reports a successful ChatGPT call to a separate private Site-backed MCP probe that exposes only `health_check`; SMTP authorization remains unverified.

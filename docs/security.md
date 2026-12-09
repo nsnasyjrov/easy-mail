@@ -25,4 +25,4 @@ Downloaded attachment links require HTTPS, an allowed Yandex host suffix, no red
 
 ## Limitations
 
-The official Yandex Mail MCP is documented as a preview and documents no send operation. The live tool schemas and anonymized message/attachment response shapes were captured in `research/live-yandex-mcp-schemas.json` and `research/live-yandex-mcp-observations.md`. The private health-check Site plugin is installed, but its actual tool invocation from ChatGPT is not yet verified in the current conversation. No Yandex token has been transferred to Site secrets. Do not expose the loopback HTTP listener through a public tunnel.
+The official Yandex Mail MCP is documented as a preview and documents no send operation. The live tool schemas and anonymized message/attachment response shapes were captured in `research/live-yandex-mcp-schemas.json` and `research/live-yandex-mcp-observations.md`. The user supplied a successful ChatGPT invocation of the private health-check Site plugin. No Yandex token has been transferred to Site secrets. Do not expose the loopback HTTP listener through a public tunnel.

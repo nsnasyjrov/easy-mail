@@ -4,7 +4,7 @@
 
 The separate owner-private Site exposes only `health_check`. Sites authenticates access before forwarding MCP requests; the Worker also requires the injected `oai-authenticated-user-id`. The endpoint accepts only bounded JSON POST requests to `/mcp`, has no mailbox tools and contains no Yandex OAuth token. No Site runtime secret was created.
 
-The Site MCP tool is installed in the account, but its tool is not exposed to this existing ChatGPT conversation. A health tool invocation through the generated plugin is therefore not yet verified.
+The Site MCP tool is installed in the account. The user supplied a successful result from a new ChatGPT chat: `structuredContent.status` was `ok`, and the tool returned `Easy Mail MCP is healthy`. The tool is not exposed to this existing API conversation, so an independent repeat here is unavailable.
 
 ## Future read-only mailbox route
 
