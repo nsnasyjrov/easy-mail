@@ -2,7 +2,7 @@
 
 ## Current state
 
-- Branch: `codex/em-000-technical-spike`; latest committed base was `c70976580db040214baf68f61d767738b64fca8c`. Worktree contains an adapter compatibility fix, live schema capture and acceptance notes. Do not merge or start EM-001.
+- Branch: `codex/em-000-technical-spike`; the adapter compatibility fix, live schema capture and acceptance notes are committed and pushed. Do not merge or start EM-001.
 - Windows Credential Manager token read and authenticated Yandex MCP access succeeded. Token value was never disclosed. Token expiry is provider-validated because Yandex supplied no lifetime.
 - Official MCP returned 13 tools, full descriptions and `inputSchema`; captured in `docs/research/live-yandex-mcp-schemas.json`. Live search showed `subject_query`, so the adapter maps the generic search string accordingly.
 - Latencies: authenticated tool listing 575.7 / 514.4 / 605.1 ms (mean 565.1 ms); exact-marker search 1716.4 ms, successful with zero matches.
