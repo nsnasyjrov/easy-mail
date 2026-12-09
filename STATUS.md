@@ -12,7 +12,7 @@
 - Added explicit non-echoing `--stdin` token import for PowerShell clipboard pipes and optional `--expires-in`; omitted expiry uses a provider-validation-only policy.
 - Fixed HTTP status extraction from nested MCP transport exception groups so provider 401/403 responses invalidate credentials.
 - Updated docs and acceptance matrix. Full local check after these changes: 68 tests passed, Ruff clean and MyPy clean on Windows 11 / Python 3.13.2.
-- GitHub Actions run [48347860652](https://github.com/nsnasyjrov/easy-mail/actions/runs/48347860652) passed on Ubuntu Python 3.12/3.13 and Windows Python 3.13 for the previous commit. CI for clipboard import, optional expiry, and nested transport error handling is pending.
+- GitHub Actions run [48353651660](https://github.com/nsnasyjrov/easy-mail/actions/runs/48353651660) passed on Ubuntu Python 3.12/3.13 and Windows Python 3.13; pytest, Ruff and MyPy passed in all jobs.
 
 ## Environment and integration
 
