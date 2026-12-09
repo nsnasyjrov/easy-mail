@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import pytest
+from mcp.server.fastmcp import FastMCP
+from mcp.shared.memory import create_connected_server_and_client_session
 
 from easy_mail.yandex_mcp import YandexMailAdapter, YandexMailError
 
@@ -61,3 +63,34 @@ async def test_arguments_follow_discovered_tool_schema():
     await adapter.search_messages("invoice")
 
     assert client.calls == [("mail.search_messages", {"text": "invoice"})]
+
+
+@pytest.mark.asyncio
+async def test_schema_adaptation_works_over_real_mcp_session():
+    server = FastMCP("Yandex synthetic server")
+    observed = {}
+
+    @server.tool(name="mail.search_messages", description="Search synthetic mail")
+    def search(text: str, folder: str | None = None):
+        observed.update(text=text, folder=folder)
+        return {"result": "matched"}
+
+    class SessionToolClient:
+        def __init__(self, session):
+            self.session = session
+
+        async def list_tools(self):
+            return (await self.session.list_tools()).tools
+
+        async def call_tool(self, name, arguments):
+            return await self.session.call_tool(name, arguments)
+
+    async with create_connected_server_and_client_session(server) as session:
+        adapter = YandexMailAdapter(SessionToolClient(session))
+        details = await adapter.list_tool_details()
+        result = await adapter.search_messages("invoice")
+
+    assert details[0]["description"] == "Search synthetic mail"
+    assert "text" in details[0]["inputSchema"]["properties"]
+    assert observed == {"text": "invoice", "folder": None}
+    assert result == {"result": "matched"}

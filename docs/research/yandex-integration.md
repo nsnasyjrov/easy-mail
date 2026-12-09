@@ -16,15 +16,15 @@ Official source: [Yandex Mail MCP](https://yandex.ru/dev/yandex-360/mcp/ru/mail)
 
 Yandex documents SMTP XOAUTH2 using `smtp.yandex.com:465` and the SASL payload `user=<mailbox>\x01auth=Bearer <token>\x01\x01`. The SMTP OAuth permission is `mail:smtp`. For IMAP fallback, Yandex documents `imap.yandex.com:993` and `mail:imap_ro` (or broader `mail:imap_full`); EM-000 does not implement the IMAP fallback.
 
-Yandex's Mail OAuth page shows a manual development token flow and the SMTP/IMAP scopes. The MCP token is issued from the Yandex Mail MCP setup page and its consent screen; the page asks users to review all requested permissions. Tokens are opaque to Easy Mail, so it cannot inspect scopes locally; successful tool initialization and SMTP authentication are the account-level checks. Expired/revoked static tokens fail closed. Refresh is supported only if a refresh token, client secret and expiry metadata are provisioned; otherwise the user reauthorizes.
+Yandex's Mail OAuth page shows a manual development token flow and the SMTP/IMAP scopes. The MCP token is issued from the Yandex Mail MCP setup page and its consent screen; the page asks users to review all requested permissions. Tokens are opaque to Easy Mail, so it cannot inspect scopes locally; successful tool initialization and SMTP authentication are the account-level checks. Easy Mail records `expires_in`, invalidates expired/rejected credentials and requires manual reconnect. It does not store or exchange refresh tokens.
 
 Official sources: [Yandex Mail OAuth and XOAUTH2](https://yandex.ru/support/yandex-360/business/mail/ru/web/security/oauth.html), [Yandex OAuth concepts](https://yandex.ru/dev/id/doc/ru/concepts/ya-oauth-intro).
 
 ## MCP client and ChatGPT
 
-The Python project uses the `FastMCP` server implementation shipped by the official MCP Python SDK (`mcp.server.fastmcp`) and the SDK Streamable HTTP client. OpenAI documents Streamable HTTP/SSE for remote MCP and a Secure MCP Tunnel for local/private servers. ChatGPT's current custom MCP guide says availability is for Business and Enterprise/Edu on web and remains subject to workspace permissions; the personal account's plan and tunnel availability cannot be checked from this repository.
+The Python project uses the `FastMCP` server implementation shipped by the official MCP Python SDK (`mcp.server.fastmcp`) and the SDK Streamable HTTP client. The HTTP listener is loopback-only with Bearer authentication. A trusted ChatGPT interface/tunnel is not implemented; availability cannot be inferred from local server tests.
 
-There is no Apps SDK frontend in EM-000 because the requested server exposes tools without a UI. A custom MCP server can be added in ChatGPT through Plugins → Add custom MCP server; when local, select Tunnel and choose an available Secure MCP Tunnel. Do not expose the loopback HTTP listener directly.
+There is no Apps SDK frontend in EM-000 because the requested server exposes tools without a UI. No claim is made that a ChatGPT client can connect to this local server. Do not expose the loopback HTTP listener directly.
 
 Official sources: [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk), [OpenAI Apps SDK quickstart](https://developers.openai.com/plugins/build/app-quickstart), [ChatGPT custom MCP connections](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt), [OpenAI custom MCP server guide](https://developers.openai.com/api/docs/guides/custom-mcp-server).
 

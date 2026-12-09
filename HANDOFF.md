@@ -1,20 +1,22 @@
-# EM-000 Handoff
+# EM-000-R1 Handoff
 
-## Delivered
+## State
 
-The local Python MCP gateway, official Yandex Mail MCP client, Windows Credential Manager token access, MIME/XOAUTH2 SMTP adapter, single-use confirmation state machine, tests and setup/research/security documentation are in this branch.
+Independent review remediation is implemented in `codex/em-000-technical-spike`. Do not rewrite history, merge, change the default branch, or begin EM-001 without the user's direction. No live mailbox or send was used.
 
-## Verification
+## Local implementation
 
-Synthetic unit tests, MCP in-memory discovery, Ruff and MyPy are the acceptance checks. See the commit and latest command results in the delivery report; live accounts were not used.
+SMTP AUTH now uses the stdlib callback contract. A local CLI approval channel is separate from MCP; send remains off by default. HTTP requires loopback Bearer auth. The outbox persists Message-ID before DATA, commits expiration, uses single-process ownership, and never retries unknown outcomes. Runtime Yandex tool schemas are retained. OAuth uses manual reconnect.
 
-## Remaining blockers
+## Verification state
 
-- User must configure and verify the Yandex MCP and SMTP tokens.
-- Verify which Yandex tools and attachment link domains are available to the user's account.
-- Connect ChatGPT through an available Secure MCP Tunnel and run tool discovery.
-- Do not retry any real send that returned `unknown`; inspect the Sent folder first.
+See the updated acceptance matrix in `docs/specs/EM-000-technical-spike.md`. Before handoff, run the full synthetic suite, Ruff and MyPy; inspect branch/default-branch state; push the remediation to the existing branch only if needed to obtain the GitHub Actions run; report the resulting run state and new SHA.
 
-## Next task
+## Remaining live blockers
 
-Run the manual account acceptance checklist in `docs/specs/EM-000-technical-spike.md`, then perform independent review before merging. Do not start time tracking, notifications, report engine or Easy Finance integration in EM-000.
+- Confirm personal Yandex OAuth consent, scopes, live tool schemas, reply metadata and attachment links.
+- Run SMTP AUTH verification against the personal account without sending mail.
+- Verify whether the chosen client can reach the authenticated loopback listener. A trusted ChatGPT connection or tunnel is not implemented.
+- The existing Easy Finance tool is callable, but Easy Mail routing through it is unconfirmed; Easy Finance was not changed.
+
+No corporate account, real message, paid infrastructure, tunnel, or public listener is authorized for this spike.

@@ -1,12 +1,12 @@
 # Easy Mail
 
-Local-first MCP gateway for reading Yandex Mail and sending email through SMTP XOAUTH2. EM-000 is a technical spike; the Yandex MCP endpoint is currently documented by Yandex as a preview service.
+Local-first MCP gateway for reading Yandex Mail and submitting email through SMTP XOAUTH2. EM-000 is a technical spike. Yandex documents its Mail MCP as a preview; SMTP sending is implemented separately because the official MCP does not send mail.
 
 ## Requirements
 
 - Python 3.12 or newer on Windows.
-- A Yandex Mail account whose mailbox and OAuth access are enabled.
-- For ChatGPT, a workspace/account that permits custom MCP connections and an available Secure MCP Tunnel. ChatGPT currently documents custom MCP connections for Business and Enterprise/Edu on web.
+- A personal Yandex account and separately authorized Yandex Mail MCP and SMTP tokens.
+- Windows Credential Manager. Tokens are never stored in project files.
 
 ## Install and configure
 
@@ -20,11 +20,9 @@ easy-mail auth mcp set
 easy-mail auth smtp set
 ```
 
-The commands prompt for tokens without echo and save them in Windows Credential Manager. The Yandex Mail MCP token is obtained from the official [Yandex Mail MCP setup page](https://yandex.ru/dev/yandex-360/mcp/ru/mail). The SMTP token must have Yandex's `mail:smtp` permission; see [Yandex OAuth for Mail](https://yandex.ru/support/yandex-360/business/mail/ru/web/security/oauth.html). Use separate tokens because the MCP consent and SMTP scope are distinct.
+Each token command prompts without echo. Enter the token lifetime in seconds from Yandex's `expires_in`; this spike uses manual reconnect after expiration or revocation and does not store or refresh refresh-tokens. The MCP token comes from the official [Yandex Mail MCP setup page](https://yandex.ru/dev/yandex-360/mcp/ru/mail). The SMTP token must include the provider's SMTP permission. Delete tokens and expiry metadata with `easy-mail auth mcp delete` or `easy-mail auth smtp delete`.
 
-The service does not collect credentials in `.env`. `.env.example` contains non-secret configuration only. Configure `YANDEX_EMAIL` and optional `YANDEX_MCP_URL` in the process environment.
-
-`get_mail_status` reports whether token values are configured; it does not claim that they are valid. `list_mail_capabilities` verifies the Yandex MCP connection. SMTP authorization is verified only by the SMTP server; the first real submission should be treated as an account acceptance test.
+`get_mail_status` reports token presence, not live validity. `easy-mail verify-smtp` checks TLS and SMTP AUTH without submitting a message. Live mailbox access still requires a user-authorized account.
 
 ## Run
 
@@ -34,24 +32,27 @@ For a local MCP client that starts the server over stdio:
 easy-mail serve
 ```
 
-For local Streamable HTTP on loopback only:
+For a local Streamable HTTP client:
 
 ```powershell
+easy-mail auth-gateway set
 easy-mail serve --transport http --port 8000
 ```
 
-The endpoint is `http://127.0.0.1:8000/mcp`. Do not bind it to a public interface. To connect ChatGPT, configure a ChatGPT Secure MCP Tunnel and select the tunnel in the custom MCP server connection. Do not expose this endpoint through an unauthenticated public tunnel. Availability and organization policy are controlled by ChatGPT; see [Connecting custom MCP servers](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt).
+HTTP is fixed to `127.0.0.1` and requires the locally configured Bearer token. Delete it with `easy-mail auth-gateway delete`. No public listener, TLS bypass, or remote tunnel is configured. A client must be able to reach the local port and set the Authorization header. ChatGPT's trusted MCP interface is not implemented or assumed available by this spike.
 
 ## Sending safety
 
-`prepare_email` and `prepare_reply` return a complete preview and SHA-256 digest. Show the recipients, subject, body and attachment hashes to the user. Only after explicit user approval, call `confirm_send` with that exact digest and `I CONFIRM SEND`, then call `send_email`. A confirmation expires after ten minutes (maximum fifteen), is single-use, and is invalidated on any content change. SMTP acceptance is not proof of recipient delivery. If the SMTP result is uncertain, check the Sent folder; Easy Mail will not retry it.
+Sending is disabled by default. `prepare_email` and `prepare_reply` create an immutable preview, Message-ID and digest. To approve, run `easy-mail approve <operation_id>` in a local terminal and inspect sender, all recipients, subject, body, thread headers, attachments, hashes, digest and expiry. The terminal records approval only after the exact `SEND <operation_id> <digest>` is typed. MCP has no approval token or approval capability; the old `confirm_send` tool always rejects.
 
-The SQLite journal stores operation IDs, digests and state, not message content or tokens. Prepared content remains in memory and expires on process restart; an in-flight send becomes `unknown` after restart.
+Only then, if outbound sending has separately been enabled with `easy-mail send enable`, may an MCP client request `send_email`. Disable it with `easy-mail send disable`. Approval is bound to the operation, sender, recipients, message content, attachment hashes, Message-ID and journaled expiry, and can be used once. SMTP acceptance does not prove recipient delivery. An uncertain result becomes `unknown` and is never retried automatically.
 
-## Local checks
+SQLite stores only operation IDs, digests, state, expiry and Message-ID. Draft bodies and attachments remain in bounded memory and expire. An OS-level lock gives one process ownership of the outbox; after a crash, in-flight sends become `unknown`.
+
+## Checks and limitations
 
 ```powershell
 python scripts/check.py
 ```
 
-Live OAuth, Yandex account policy, attachment links, SMTP submission and ChatGPT tunnel checks require the user's real accounts and are not run by the synthetic test suite.
+CI runs synthetic pytest, Ruff and MyPy on Python 3.12 and 3.13. It does not use real credentials, send mail, or verify a live Yandex account, attachment URL, or ChatGPT connection. The official Yandex Mail tool descriptions and input schemas are passed through at runtime; live schemas and reply metadata remain unverified until authorized account acceptance.

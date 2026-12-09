@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Mapping
 from typing import Any, Protocol, cast
 from urllib.parse import urlparse
@@ -28,6 +29,26 @@ class YandexMailAdapter:
 
     async def list_capabilities(self) -> list[str]:
         return [_tool_name(tool) for tool in await self.client.list_tools()]
+
+    async def list_tool_details(self) -> list[dict[str, Any]]:
+        details = []
+        for tool in await self.client.list_tools():
+            name = _tool_name(tool)
+            if not name:
+                continue
+            schema = getattr(tool, "inputSchema", None)
+            if schema is None and isinstance(tool, Mapping):
+                schema = tool.get("inputSchema")
+            if schema is not None and hasattr(schema, "model_dump"):
+                schema = schema.model_dump(by_alias=True, exclude_none=True)
+            details.append(
+                {
+                    "name": name,
+                    "description": _tool_description(tool),
+                    "inputSchema": schema if isinstance(schema, Mapping) else {},
+                }
+            )
+        return details
 
     async def search_messages(self, query: str, *, limit: int | None = None) -> Any:
         arguments: dict[str, Any] = {"query": query}
@@ -67,6 +88,14 @@ class YandexMailAdapter:
         structured = getattr(result, "structuredContent", None)
         if structured is not None:
             return structured
+        content = getattr(result, "content", None)
+        if isinstance(content, list) and len(content) == 1:
+            text = getattr(content[0], "text", None)
+            if isinstance(text, str):
+                try:
+                    return json.loads(text)
+                except json.JSONDecodeError:
+                    pass
         return result
 
 
@@ -97,12 +126,20 @@ class RemoteYandexMailClient:
                     await session.initialize()
                     if operation == "list":
                         response = await session.list_tools()
-                        return [item.name for item in response.tools]
+                        return list(response.tools)
                     name, arguments = args
                     return await session.call_tool(name, arguments)
         except Exception as exc:
             # Library exceptions may include request URLs and headers; keep tool errors generic.
-            raise YandexMailError("Yandex Mail MCP connection failed") from exc
+            status_code = getattr(exc, "status_code", None)
+            if status_code is None:
+                error_response = getattr(exc, "response", None)
+                status_code = getattr(error_response, "status_code", None)
+            if status_code in (401, 403):
+                invalidate = getattr(self.token_provider, "invalidate", None)
+                if callable(invalidate):
+                    invalidate()
+            raise YandexMailError("Yandex Mail MCP connection failed") from None
 
     async def list_tools(self) -> list[Any]:
         return cast(list[Any], await self._request("list"))
@@ -133,11 +170,22 @@ def _tool_name(tool: Any) -> str:
     if isinstance(tool, str):
         return tool
     name = getattr(tool, "name", None)
+    if name is None and isinstance(tool, Mapping):
+        name = tool.get("name")
     return name if isinstance(name, str) else ""
+
+
+def _tool_description(tool: Any) -> str:
+    description = getattr(tool, "description", None)
+    if description is None and isinstance(tool, Mapping):
+        description = tool.get("description")
+    return description if isinstance(description, str) else ""
 
 
 def _input_properties(tool: Any) -> set[str]:
     schema = getattr(tool, "inputSchema", None)
+    if schema is None and isinstance(tool, Mapping):
+        schema = tool.get("inputSchema")
     properties = schema.get("properties") if isinstance(schema, Mapping) else None
     return set(properties) if isinstance(properties, Mapping) else set()
 

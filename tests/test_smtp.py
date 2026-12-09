@@ -5,6 +5,7 @@ from email.policy import default
 from io import BytesIO
 from zipfile import is_zipfile
 
+import pytest
 from openpyxl import Workbook
 
 from easy_mail.models import AttachmentInput, EmailDraft
@@ -13,8 +14,13 @@ from easy_mail.smtp import SmtpAdapter, xoauth2_payload
 
 def test_xoauth2_payload_uses_yandex_sasl_format():
     assert xoauth2_payload("user@example.test", "token") == (
-        b"user=user@example.test\x01auth=Bearer token\x01\x01"
+        "user=user@example.test\x01auth=Bearer token\x01\x01"
     )
+
+
+def test_xoauth2_payload_rejects_non_ascii_credentials():
+    with pytest.raises(ValueError, match="must be ASCII"):
+        xoauth2_payload("user@example.test", "токен")
 
 
 def test_mime_contains_thread_headers_and_excel_attachment():
@@ -51,3 +57,4 @@ def test_mime_contains_thread_headers_and_excel_attachment():
     attachment_bytes = attachment.get_payload(decode=True)
     assert attachment_bytes == workbook_bytes
     assert is_zipfile(BytesIO(attachment_bytes))
+    assert message["Subject"] == "Monthly report"

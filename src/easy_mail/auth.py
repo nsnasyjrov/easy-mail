@@ -4,7 +4,6 @@ import sys
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
-import httpx
 import keyring
 
 SERVICE_NAME = "easy-mail"
@@ -14,6 +13,8 @@ class SecretStore(Protocol):
     def get(self, name: str) -> str | None: ...
 
     def set(self, name: str, value: str) -> None: ...
+
+    def delete(self, name: str) -> None: ...
 
 
 class WindowsKeyringStore:
@@ -27,6 +28,13 @@ class WindowsKeyringStore:
         self._ensure_secure_backend()
         keyring.set_password(SERVICE_NAME, name, value)
 
+    def delete(self, name: str) -> None:
+        self._ensure_secure_backend()
+        try:
+            keyring.delete_password(SERVICE_NAME, name)
+        except keyring.errors.PasswordDeleteError:
+            pass
+
     @staticmethod
     def _ensure_secure_backend() -> None:
         backend = keyring.get_keyring()
@@ -39,54 +47,49 @@ class OAuthTokenProvider:
         self,
         token_name: str,
         store: SecretStore,
-        *,
-        client_id: str | None = None,
-        token_url: str = "https://oauth.yandex.ru/token",
     ) -> None:
         self.token_name = token_name
         self.store = store
-        self.client_id = client_id
-        self.token_url = token_url
 
     def __call__(self) -> str:
         access_token = self.store.get(f"{self.token_name}_access_token")
         if not access_token:
             raise RuntimeError(f"{self.token_name} authorization is not configured")
         expires_at = self.store.get(f"{self.token_name}_expires_at")
-        if not expires_at or datetime.fromisoformat(expires_at) > datetime.now(UTC):
-            return access_token
-        refresh_token = self.store.get(f"{self.token_name}_refresh_token")
-        client_secret = self.store.get("oauth_client_secret")
-        if not refresh_token or not client_secret or not self.client_id:
-            raise RuntimeError(f"{self.token_name} authorization expired; reconnect required")
         try:
-            response = httpx.post(
-                self.token_url,
-                data={
-                    "grant_type": "refresh_token",
-                    "refresh_token": refresh_token,
-                    "client_id": self.client_id,
-                    "client_secret": client_secret,
-                },
-                timeout=15,
-                follow_redirects=False,
-            )
-            response.raise_for_status()
-            payload = response.json()
-            token = payload["access_token"]
-            if not isinstance(token, str) or not token:
-                raise ValueError("missing access token")
-            self.store.set(f"{self.token_name}_access_token", token)
-            if payload.get("refresh_token"):
-                self.store.set(f"{self.token_name}_refresh_token", payload["refresh_token"])
-            expires = int(payload.get("expires_in", 0))
-            if expires:
-                self.store.set(
-                    f"{self.token_name}_expires_at",
-                    (datetime.now(UTC) + timedelta(seconds=expires)).isoformat(),
-                )
-            return token
-        except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
-            raise RuntimeError(
-                f"{self.token_name} token refresh failed; reconnect required"
-            ) from exc
+            if expires_at and datetime.fromisoformat(expires_at) > datetime.now(UTC):
+                return access_token
+        except (TypeError, ValueError):
+            pass
+        self.invalidate()
+        raise RuntimeError(f"{self.token_name} authorization expired; reconnect required")
+
+    def invalidate(self) -> None:
+        delete_oauth_token(self.store, self.token_name)
+
+
+def set_oauth_token(
+    store: SecretStore, token_name: str, access_token: str, expires_in: int
+) -> None:
+    if not access_token or any(char in access_token for char in ("\x00", "\r", "\n")):
+        raise ValueError("OAuth access token is invalid")
+    if expires_in <= 0:
+        raise ValueError("OAuth token lifetime must be positive")
+    delete_oauth_token(store, token_name)
+    try:
+        store.set(f"{token_name}_access_token", access_token)
+        store.set(
+            f"{token_name}_expires_at",
+            (datetime.now(UTC) + timedelta(seconds=expires_in)).isoformat(),
+        )
+    except Exception:
+        try:
+            delete_oauth_token(store, token_name)
+        except Exception:
+            pass
+        raise RuntimeError("OAuth token could not be stored; reconnect required") from None
+
+
+def delete_oauth_token(store: SecretStore, token_name: str) -> None:
+    for suffix in ("access_token", "expires_at", "refresh_token"):
+        store.delete(f"{token_name}_{suffix}")
