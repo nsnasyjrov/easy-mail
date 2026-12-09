@@ -21,7 +21,7 @@
 
 ## Verification and remaining blockers
 
-- Yandex adapter + attachment tests: 12 passed after the live-contract fix. `scripts/check.py`: 71 passed; Ruff and MyPy passed. GitHub Actions must run on the next push of these changes.
+- Yandex adapter + attachment tests: 12 passed after the live-contract fix. `scripts/check.py`: 71 passed; Ruff and MyPy passed. GitHub Actions run [48366589904](https://github.com/nsnasyjrov/easy-mail/actions/runs/48366589904) passed on Ubuntu Python 3.12/3.13 and Windows Python 3.13 for code commit `c590ed129293c8efbd9311aeb4a9ceefc779c9ac`.
 - Need a new ChatGPT context with the installed Site plugin exposed to call `health_check`; until then plugin deployment is verified, invocation is not.
 - A future mailbox-enabled Site requires separate authorization to move a dedicated Yandex token into hosted runtime secrets. Provider-supported read-only OAuth scope was not verified. Current Site intentionally has no mailbox capability.
 - SMTP OAuth and `easy-mail verify-smtp` remain unconfigured; no email was submitted or modified.
