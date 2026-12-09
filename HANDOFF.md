@@ -10,7 +10,7 @@ SMTP AUTH now uses the stdlib callback contract. A local CLI approval channel is
 
 ## Verification state
 
-See the updated acceptance matrix in `docs/specs/EM-000-technical-spike.md`. Before handoff, run the full synthetic suite, Ruff and MyPy; inspect branch/default-branch state; push the remediation to the existing branch only if needed to obtain the GitHub Actions run; report the resulting run state and new SHA.
+See the updated acceptance matrix in `docs/specs/EM-000-technical-spike.md`. Local `scripts/check.py` completed with 48 passing tests, Ruff clean and MyPy clean. GitHub Actions run [48333766907](https://github.com/nsnasyjrov/easy-mail/actions/runs/48333766907) passed on Python 3.12 and 3.13 (pytest, Ruff, MyPy). The remediation is committed on `codex/em-000-technical-spike`; remote branch matched the local head at `ae2349cede78931936b2190524f554ce50517c05` when that run completed. The remote currently has no `main` branch; its default branch remains the existing feature branch and was not changed.
 
 ## Remaining live blockers
 
