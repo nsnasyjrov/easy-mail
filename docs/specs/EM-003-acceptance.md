@@ -2,6 +2,8 @@
 
 **State: accepted for synthetic staging; closure preparation in progress.** Lex independently completed cross-chat acceptance on the private Site at `https://easy-mail-tms-staging.adored-yak-7208.chatgpt.site` (deployment `015b9952676809274a776f8f6b433d096f8cc742`). The live sheet was version 5 with 3 entries, 5.00 h total, 1.25 h confirmed and 3.75 h draft. Lex reported successful use of all 11 MCP tools, lookup/resolution, draft write/readback and idempotent retry. The actual XLSX MCP binary was independently opened with `openpyxl`; SHA-256 matched and the workbook had valid TMS structure with drafts excluded. All exercised data was synthetic. See [staging readiness](../staging/EM-003-readiness.md).
 
+The deployed staging bootstrap/build changes are synchronized at repository commit `39cd222f1ff35c91893e4ec8bffeefe618bed29f`; GitHub Actions [48630596915](https://github.com/nsnasyjrov/easy-mail/actions/runs/48630596915) passed all five jobs.
+
 Architecture and rationale: [EM-003 design](../superpowers/specs/2026-12-10-em-003-tms-design.md), [ADR-0001](../adr/0001-tms-persistence.md). The previous local-SQLite implementation plan is superseded and must not be executed.
 
 | # | Acceptance scenario | Required evidence | Status |

@@ -12,6 +12,6 @@ The current Site is `https://easy-mail-tms-staging.adored-yak-7208.chatgpt.site`
 
 **Independent verdict:** ACCEPTED FOR SYNTHETIC STAGING. No real corporate records were imported. Corporate-data processing remains a separate authorization gate. Production Mail Site, SMTP, EM-002 and Easy Finance were not changed. No merge or deployment was performed as part of this closure-preparation work.
 
-**Current code baseline before this synchronization:** `f7e90fed7dd9f4f60b589658ba284385e4332b5b` on `codex/em-003-tms-intelligence`. The synchronization adds the published staging fixture/bootstrap and Site migration-build changes. CI for the resulting commit is pending until push.
+**Repository synchronization:** `39cd222f1ff35c91893e4ec8bffeefe618bed29f` on `codex/em-003-tms-intelligence`; GitHub Actions [48630596915](https://github.com/nsnasyjrov/easy-mail/actions/runs/48630596915) passed all five jobs (Python 3.12/3.13, Windows, EM-003 D1 on Ubuntu/Windows). The working tree is clean.
 
 See [acceptance matrix](docs/specs/EM-003-acceptance.md) and [handoff](HANDOFF.md) for evidence and remaining gates.

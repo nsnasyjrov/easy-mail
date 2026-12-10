@@ -7,6 +7,7 @@
 - Site: [Easy Mail TMS Staging](https://easy-mail-tms-staging.adored-yak-7208.chatgpt.site)
 - Site visibility: private, authenticated owner
 - Deployment reported for the accepted staging build: `015b9952676809274a776f8f6b433d096f8cc742`
+- Repository synchronization: `39cd222f1ff35c91893e4ec8bffeefe618bed29f`; GitHub Actions [48630596915](https://github.com/nsnasyjrov/easy-mail/actions/runs/48630596915) passed all five jobs, including Windows
 - D1 binding: `DB`; migrations 0001–0007 applied
 - Fixtures: synthetic only; owner-scoped initialization is idempotent
 - Redeploy: data and migration state persisted
