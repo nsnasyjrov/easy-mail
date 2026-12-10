@@ -21,6 +21,7 @@
 - Live Yandex read acceptance completed earlier on the synthetic message `EM000-LIVE-20261209T172005Z-E95850`; local attachment SHA-256 matched the expected original. This was performed by the local adapter, not by the new Site Worker.
 - The existing ChatGPT `health_check` was called successfully by the user and again after the latest deployment. The connected plugin metadata/tool inventory in this conversation remains the earlier health-probe snapshot; refresh all ten tool definitions in a new ChatGPT chat after publication.
 - GitHub Actions run [48531522831](https://github.com/nsnasyjrov/easy-mail/actions/runs/48531522831) passed on Ubuntu Python 3.12/3.13 and Windows Python 3.13, including Site Worker tests and build.
+- After the private-home-page change, GitHub Actions run [48535255778](https://github.com/nsnasyjrov/easy-mail/actions/runs/48535255778) passed on Ubuntu Python 3.12/3.13 and Windows Python 3.13.
 
 ## Blockers
 
