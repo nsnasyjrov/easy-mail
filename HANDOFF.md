@@ -2,11 +2,11 @@
 
 ## EM-003-R2.1 focused domain fix
 
-- The mapping cardinality fix and synthetic regression tests are complete locally on `codex/em-003-tms-intelligence`; this follow-up is based on `e6645a13647c5fb10f76e31d10e04361018e00fb`. Full local checks passed; CI is pending publication.
+- The mapping cardinality fix and synthetic regression tests are complete on `codex/em-003-tms-intelligence`; code SHA `63ddc90b1b83fcb5bceb5506d5c8f346eafab8d1`, based on `e6645a13647c5fb10f76e31d10e04361018e00fb`. GitHub Actions [48614656999](https://github.com/nsnasyjrov/easy-mail/actions/runs/48614656999) passed all five jobs. Local checks passed: 55 EM-003 tests, 71 Python tests, Ruff and MyPy.
 - Mapping conflicts are now scoped to the same explicit INC. Project/GT defaults (`client_task_code=''`) remain separate; one project/GT may serve many INCs and GT may map to multiple projects. Project-only resolution omits INC; a supplied new INC gets a GT suggestion only from a single confirmed project default.
 - Migration 0007 enforces one active mapping per non-empty INC, preventing races from leaving inconsistent active corrections. Regression tests cover multiple GTs per project, one GT across projects, independent INCs, default proposal, no project-only INC inference and simultaneous corrections.
 - Sites tooling currently shows the Plus plan and the existing private Easy Mail health probe only. It exposes no actual Sites/D1 quota, billing owner, hosting spend or provisioning-warning endpoint. No staging resource was created. With no evidence that provisioning is charge-free, the no-additional-charges condition is unresolved; request explicit go-ahead only after the user reviews this limitation.
-- Next: publish the focused SHA and confirm CI, then stop feature work for cross-chat acceptance. Do not provision until the billing/charge gate is resolved.
+- Next milestone: real cross-chat staging acceptance. Stop feature work here. No staging Site/D1 was created: Sites/account tooling exposes Plus and Codex limits, but not actual Sites/D1 quota, billing owner, hosting spend or provisioning warnings. Proceed only after the user separately confirms the no-additional-charge constraint is satisfied and authorizes provisioning.
 
 ## EM-003-R2 active handoff
 

@@ -2,6 +2,8 @@
 
 **State: deployment blocked pending explicit cloud authorization and account checks.** No TMS Site or D1 was created, migrated, or deployed during EM-003-R2 or this focused follow-up.
 
+Focused domain-fix code SHA `63ddc90b1b83fcb5bceb5506d5c8f346eafab8d1` passed GitHub Actions [48614656999](https://github.com/nsnasyjrov/easy-mail/actions/runs/48614656999) (all five jobs). Local acceptance: 55 EM-003 tests and 71 root Python tests passed; Ruff and MyPy passed.
+
 ## Prepared configuration
 
 - [`hosting.json.example`](../../sites/easy-mail-tms/.openai/hosting.json.example) declares the MCP capability and D1 binding. Its Site ID is deliberately an unresolved placeholder; it is not a deployable Site manifest.

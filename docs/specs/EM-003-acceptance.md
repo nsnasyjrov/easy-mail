@@ -1,6 +1,6 @@
 # EM-003 Acceptance Matrix
 
-**State (EM-003-R2 + focused domain fix):** local synthetic acceptance implemented; the current Sites inventory has one existing private Easy Mail probe and no TMS staging Site. Cloud provisioning/deployment remains blocked pending account billing/quota evidence and separate confirmation that no additional charge will be incurred. See [staging readiness](../staging/EM-003-readiness.md). No deployment is claimed.
+**State (EM-003-R2 + focused domain fix):** local synthetic acceptance implemented. Focused code SHA `63ddc90b1b83fcb5bceb5506d5c8f346eafab8d1` passed all five jobs in GitHub Actions [48614656999](https://github.com/nsnasyjrov/easy-mail/actions/runs/48614656999). The Sites inventory has one existing private Easy Mail probe and no TMS staging Site. Cloud provisioning/deployment remains blocked pending account billing/quota evidence and separate confirmation that no additional charge will be incurred. See [staging readiness](../staging/EM-003-readiness.md). No deployment is claimed.
 
 Architecture and rationale: [EM-003 design](../superpowers/specs/2026-12-10-em-003-tms-design.md), [ADR-0001](../adr/0001-tms-persistence.md). The previous local-SQLite implementation plan is superseded and must not be executed.
 
