@@ -4,7 +4,9 @@
 
 - Current branch: `codex/em-003-tms-intelligence`, based on EM-001 accepted commit `fbbc2b250f6a60c3729656b9b650a677c9a74197`.
 - EM-001 remains accepted. Its live test used a synthetic message in the connected mailbox; the user has clarified that mailbox also contains corporate correspondence. This is not a personal test mailbox and does not establish employer permission for further processing or disclosure.
-- EM-003 D1 architecture and product requirements are approved; the user authorized local implementation on synthetic data. The current implementation plan is ready. No code has been implemented yet. Cloud Site creation, D1 provisioning and deployment require separate cost/billing review and approval. The previous local-SQLite plan is superseded and must not be executed. Only synthetic records are allowed pending separate employer/cloud-processing permission.
+- EM-003 architecture is private staging Site + D1. The user authorized local synthetic implementation, which now exists under `sites/easy-mail-tms/`: D1 migrations/service, stateless MCP adapter, complete-field Workspace approval, periodic refresh, date XLSX export, bounded backup/restore and deterministic synthetic fixture. The earlier local-SQLite plan is superseded.
+- A regression test caught and fixed approval SQL changing unselected draft rows. Local verification: EM-003 `npm test` 24/24; npm audit 0 vulnerabilities; project Python checks 71 passed with Ruff and MyPy; existing Mail Worker tests 21/21 and build passed; local Wrangler migrations and resettable synthetic fixture passed. GitHub Actions is pending the implementation push.
+- Cloud Site/D1 creation and deployment remain gated on separate cost/billing review and user approval. Actual Sites identity/CSRF and ChatGPT runtime behavior remain unverified. Only synthetic data may be used pending employer/cloud-processing permission.
 - No new mailbox search/import was run. No corporate report, message content, address, or attachment was added to the repository. No SMTP operation, Site deployment change, Easy Finance change, or merge was performed.
 - Earlier EM-001 code commit `ea3989ee2402a5dc14aa0a5f5fd3e3a61a57027a` passed GitHub Actions run [48556490593](https://github.com/nsnasyjrov/easy-mail/actions/runs/48556490593) on Ubuntu Python 3.12/3.13 and Windows Python 3.13.
 
@@ -26,4 +28,4 @@ Design assumptions requiring explicit gates:
 
 ## Next step
 
-Implement the local D1-compatible Worker against the current plan using synthetic fixtures only. Then commit/push the branch for independent review. Before D1 provisioning or Site deployment, verify Sites billing/account mapping and obtain separate approval. Employer authorization and a verified/sanitized template remain separate gates before real data import. Do not start EM-002, SMTP, merge, or alter the existing Mail Site.
+Review the published EM-003 implementation branch and CI. If local review passes, separately confirm Sites billing/account mapping and approve any cloud resource creation/deployment. Keep all acceptance synthetic until employer authorization is documented. Do not start EM-002, SMTP, merge, or alter the existing Mail Site.

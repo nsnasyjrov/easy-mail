@@ -6,6 +6,19 @@
 
 **Published code commit:** `ea3989ee2402a5dc14aa0a5f5fd3e3a61a57027a` on `codex/em-001-read-only-integration`.
 
+## EM-003 — Persistent TMS Workspace
+
+**State: local synthetic implementation ready for independent review; no cloud resources created.** The current architecture is private staging Site + D1, with ChatGPT MCP as the capture interface and Workspace as the shared approval/export/recovery panel. The former local-SQLite architecture remains superseded.
+
+- Local Worker, SQL migrations, cross-chat MCP drafts, versioned summaries, Workspace individual/batch approval and 10-second visible-page polling are implemented.
+- Date-scoped XLSX includes confirmed rows only; a bounded SHA-256 date backup restores rows as drafts. XLSX is emitted by a small OOXML/ZIP writer; `npm audit` has zero vulnerabilities.
+- Synthetic fixture: `sites/easy-mail-tms/fixtures/synthetic.sql`, reset by `npm run db:seed:local` after local migration. The end-to-end harness verifies MCP write/read, Workspace approval, export and draft-only restore.
+- Regression found during acceptance: approval SQL initially changed unselected draft rows. The update is now restricted to the exact selected IDs; a test asserts neighboring rows remain drafts.
+- Verification: `npm test` passed 24/24 on Windows; `npm audit` found 0 vulnerabilities; local Wrangler migration and synthetic seed both succeeded. `python .venv/Scripts/python.exe scripts/check.py` passed (71 tests, Ruff, MyPy); existing Mail Worker tests passed 21/21 and its build succeeded. GitHub Actions will run after branch push.
+- No Site/D1 cloud resource was created; production Mail Site/deployment/secrets, Easy Finance and EM-002 are untouched. No real data or SMTP was used.
+
+**External gates:** actual ChatGPT calls against the staging Site, Sites identity/CSRF behavior and browser polling, Sites-to-D1 billing/account mapping, separate cloud deployment approval, employer/data-processing permission, and authorized/sanitized corporate template.
+
 ## Implementation and verification
 
 - The existing owner-only Site exposes `/` and `/mcp`, with ten read-only tools and a fixed upstream Yandex allowlist. Site deployment `appgdep_6b1aa5e730188191ad3c44ed58f177f1`; Site source commit `d597ff77971b75787862e06d01a993e1eec4e056`; environment revision 2.
@@ -22,4 +35,4 @@
 
 ## Next
 
-EM-001 is closed. EM-002 remains a specification only; implementation and live SMTP acceptance have not started. EM-003's D1 architecture and product requirements are approved. Local implementation is authorized on synthetic data; the implementation plan is prepared. No code has been implemented yet. Cloud Site creation, D1 provisioning and deployment require separate approval after cost/billing review. The previous local-SQLite plan is superseded. Only synthetic records are allowed until separate employer/cloud-processing permission. See [EM-003 design](docs/superpowers/specs/2026-12-10-em-003-tms-design.md), [ADR-0001](docs/adr/0001-tms-persistence.md), [current plan](docs/superpowers/plans/2026-12-10-em-003-d1-workspace.md), [superseded plan](docs/superpowers/plans/2026-12-10-em-003-tms-intelligence.md), and [acceptance matrix](docs/specs/EM-003-acceptance.md).
+EM-001 is closed. EM-002 remains a specification only; implementation and live SMTP acceptance have not started. EM-003 local implementation uses synthetic data and is published for independent review. Cloud Site creation, D1 provisioning and deployment require separate approval after cost/billing review. The previous local-SQLite plan is superseded. Only synthetic records are allowed until separate employer/cloud-processing permission. See [EM-003 design](docs/superpowers/specs/2026-12-10-em-003-tms-design.md), [ADR-0001](docs/adr/0001-tms-persistence.md), [current plan](docs/superpowers/plans/2026-12-10-em-003-d1-workspace.md), [superseded plan](docs/superpowers/plans/2026-12-10-em-003-tms-intelligence.md), and [acceptance matrix](docs/specs/EM-003-acceptance.md).

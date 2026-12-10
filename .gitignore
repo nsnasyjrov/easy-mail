@@ -18,3 +18,5 @@ artifacts/live-acceptance/
 sites/easy-mail-health-mxgeklvx/
 
 sites/easy-mail-readonly-mcp/dist/
+sites/easy-mail-tms/node_modules/
+sites/easy-mail-tms/.wrangler/

@@ -1,0 +1,16 @@
+{
+  "name": "easy-mail-tms",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "test:watch": "node --test --watch",
+    "dev": "wrangler dev --ip 127.0.0.1",
+    "db:migrate:local": "wrangler d1 migrations apply easy-mail-tms-local --local",
+    "db:seed:local": "wrangler d1 execute easy-mail-tms-local --local --file=fixtures/synthetic.sql"
+  },
+  "devDependencies": {
+    "wrangler": "4.173.0"
+  }
+}

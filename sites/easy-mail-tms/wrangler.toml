@@ -1,0 +1,14 @@
+name = "easy-mail-tms-local"
+main = "src/worker.mjs"
+compatibility_date = "2026-12-10"
+workers_dev = false
+
+[vars]
+TMS_EMPLOYEE_ID = "SYN-001"
+TMS_TIMEZONE = "Europe/Moscow"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "easy-mail-tms-local"
+database_id = "00000000-0000-0000-0000-000000000001"
+migrations_dir = "migrations"

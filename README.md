@@ -63,6 +63,23 @@ The private Site's `YANDEX_MCP_TOKEN` is configured through the Sites runtime-se
 
 Open the owner Site through [chatgpt.com/sites](https://chatgpt.com/sites), then choose **More actions → Settings** to configure hosted secrets. The site root now provides a private service/auth status page; it does not contain a token-entry form.
 
+## EM-003 local synthetic workspace
+
+The isolated Worker project is `sites/easy-mail-tms/`. It shares a D1-backed synthetic timesheet between the Site MCP contract and Workspace routes. ChatGPT MCP captures drafts; the Workspace displays every field for individual or batch approval, polls while visible, exports only confirmed rows for a selected date, and restores a bounded date backup as drafts.
+
+Run the local workerd/D1 tests on Node 22, including the deterministic Lex fixture:
+
+```powershell
+cd sites/easy-mail-tms
+npm ci
+npm test
+npm audit
+npm run db:migrate:local
+npm run db:seed:local
+```
+
+The seed resets only `lex-synthetic-owner`; every project, task and row is synthetic. The test harness injects a synthetic Sites identity; direct local Worker requests without that identity fail closed. No local or cloud Site is provisioned by these commands. Cloud staging, Sites identity behavior, MCP availability, D1 billing/account mapping and a real ChatGPT tool call remain unverified and require separate approval before deployment.
+
 ## Checks and limitations
 
 ```powershell

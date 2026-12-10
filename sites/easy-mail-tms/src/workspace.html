@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Easy Mail — табель</title>
+  <style>
+    :root { color-scheme: light dark; font: 15px/1.45 system-ui, sans-serif; }
+    body { margin: 0; background: Canvas; color: CanvasText; }
+    main { max-width: 76rem; margin: auto; padding: 1.5rem; }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
+    h1 { margin: .2rem 0; }
+    .totals { display: grid; grid-template-columns: repeat(auto-fit,minmax(9rem,1fr)); gap: .75rem; margin: 1rem 0; }
+    .total { border: 1px solid color-mix(in srgb, CanvasText 22%, transparent); border-radius: .7rem; padding: .8rem; }
+    .total strong { display: block; font-size: 1.3rem; }
+    .table-wrap { overflow-x: auto; border: 1px solid color-mix(in srgb, CanvasText 22%, transparent); border-radius: .7rem; }
+    table { border-collapse: collapse; width: 100%; min-width: 68rem; }
+    th, td { padding: .65rem; border-bottom: 1px solid color-mix(in srgb, CanvasText 15%, transparent); text-align: left; vertical-align: top; }
+    th { position: sticky; top: 0; background: Canvas; }
+    td.description { min-width: 15rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+    button { font: inherit; padding: .55rem .85rem; border-radius: .45rem; cursor: pointer; }
+    .actions { display: flex; gap: .5rem; flex-wrap: wrap; margin: 1rem 0; }
+    .status { min-height: 1.5em; }
+    .muted { opacity: .72; }
+    @media (max-width: 640px) { main { padding: .9rem; } }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div><h1>Ежедневный табель</h1><div id="date-label" class="muted"></div></div>
+      <button id="refresh" type="button">Обновить</button>
+    </header>
+    <section class="totals" aria-label="Сводка">
+      <div class="total">Добавлено<strong id="added">—</strong></div>
+      <div class="total">Согласовано<strong id="confirmed">—</strong></div>
+      <div class="total">Черновики<strong id="draft">—</strong></div>
+      <div class="total">Норма<strong id="norm">—</strong></div>
+      <div class="total">Остаток<strong id="remaining">—</strong></div>
+    </section>
+    <div class="actions">
+      <button id="approve-selected" type="button" disabled>Согласовать выбранные</button>
+      <button id="export" type="button">Экспорт согласованных</button>
+      <button id="backup" type="button">Скачать резервную копию</button>
+      <label>Восстановить копию <input id="restore-file" type="file" accept="application/json,.json"></label>
+    </div>
+    <p id="selection-summary" class="muted" aria-live="polite"></p>
+    <p id="status" class="status" role="status" aria-live="polite">Загрузка…</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Выбрать</th><th>Проект</th><th>GT</th><th>INC</th><th>Задача</th><th>Описание работы</th><th>Часы</th><th>Состояние</th><th>Действие</th></tr></thead>
+        <tbody id="entries"></tbody>
+      </table>
+    </div>
+  </main>
+  <script>
+    (() => {
+      const date = new URL(location.href).searchParams.get("date") || new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Moscow" }).format(new Date());
+      const byId = (id) => document.getElementById(id);
+      const stateLabel = (state) => ({ draft: "Черновик", confirmed: "Согласовано", voided: "Аннулировано" }[state] || "Неизвестно");
+      let state = null;
+      let busy = false;
+      byId("date-label").textContent = date;
+
+      function putText(parent, tag, value, className = "") {
+        const node = document.createElement(tag);
+        if (className) node.className = className;
+        node.textContent = value == null || value === "" ? "—" : String(value);
+        parent.append(node);
+        return node;
+      }
+
+      function render() {
+        if (!state) return;
+        const summary = state.daily_summary;
+        byId("added").textContent = `${summary.added_hours.toFixed(2)} ч`;
+        byId("confirmed").textContent = `${summary.confirmed_hours.toFixed(2)} ч`;
+        byId("draft").textContent = `${summary.draft_hours.toFixed(2)} ч`;
+        byId("norm").textContent = summary.daily_norm_hours == null ? "Не настроена" : `${summary.daily_norm_hours.toFixed(2)} ч`;
+        byId("remaining").textContent = summary.remaining_to_norm_hours == null ? "—" : `${summary.remaining_to_norm_hours.toFixed(2)} ч`;
+        const body = byId("entries");
+        body.replaceChildren();
+        for (const entry of state.timesheet.entries) {
+          const row = document.createElement("tr");
+          const selector = document.createElement("td");
+          if (entry.state === "draft") {
+            const checkbox = document.createElement("input");
+            checkbox.type = "checkbox";
+            checkbox.setAttribute("aria-label", `Выбрать ${entry.taskName}`);
+            checkbox.dataset.entryId = entry.id;
+            checkbox.dataset.version = String(entry.version);
+            checkbox.dataset.digest = entry.payloadDigest;
+            checkbox.addEventListener("change", updateSelection);
+            selector.append(checkbox);
+          } else putText(selector, "span", "—");
+          row.append(selector);
+          putText(row, "td", entry.projectCode);
+          putText(row, "td", entry.activityTaskCode);
+          putText(row, "td", entry.clientTaskCode);
+          putText(row, "td", entry.taskName);
+          putText(row, "td", entry.workDescription, "description");
+          putText(row, "td", (entry.durationHundredths / 100).toFixed(2));
+          putText(row, "td", stateLabel(entry.state));
+          const action = document.createElement("td");
+          if (entry.state === "draft") {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.textContent = "Согласовать";
+            button.addEventListener("click", () => approveEntries([entry]));
+            action.append(button);
+          } else putText(action, "span", "—");
+          row.append(action);
+          body.append(row);
+        }
+        updateSelection();
+      }
+
+      function updateSelection() {
+        const selectedIds = new Set([...document.querySelectorAll("#entries input[type=checkbox]:checked")].map((node) => node.dataset.entryId));
+        const selected = state ? state.timesheet.entries.filter((entry) => selectedIds.has(entry.id)) : [];
+        const hours = selected.reduce((sum, entry) => sum + entry.durationHundredths, 0) / 100;
+        byId("selection-summary").textContent = selected.length ? `Выбрано строк: ${selected.length}; часов: ${hours.toFixed(2)}` : "Строки для согласования не выбраны";
+        const count = selected.length;
+        byId("approve-selected").disabled = busy || count === 0;
+      }
+
+      async function refresh() {
+        if (document.visibilityState !== "visible" || busy) return;
+        try {
+          const response = await fetch(`/api/timesheets?date=${encodeURIComponent(date)}`, { cache: "no-store" });
+          if (!response.ok) throw new Error("Не удалось обновить табель");
+          const next = await response.json();
+          if (!state || next.timesheet.version >= state.timesheet.version) {
+            state = next;
+            render();
+          }
+          byId("status").textContent = `Версия ${state.timesheet.version}; автообновление каждые 10 секунд`;
+        } catch (error) {
+          byId("status").textContent = error.message || "Статус недоступен";
+        }
+      }
+
+      async function approveEntries(entries) {
+        if (busy || !entries.length) return;
+        busy = true;
+        let refreshAfter = false;
+        updateSelection();
+        try {
+          const selections = entries.map((entry) => ({ entryId: entry.id, version: entry.version, digest: entry.payloadDigest }));
+          const challengeResponse = await fetch("/api/approval-challenges", {
+            method: "POST",
+            headers: { "content-type": "application/json", "x-easy-mail-workspace": "1" },
+            body: JSON.stringify({ work_date: date, expected_timesheet_version: state.timesheet.version, selections }),
+          });
+          if (!challengeResponse.ok) throw new Error("Строки изменились. Обновите табель и проверьте поля заново.");
+          const challenge = await challengeResponse.json();
+          const response = await fetch("/api/approvals", {
+            method: "POST",
+            headers: { "content-type": "application/json", "x-easy-mail-workspace": "1" },
+            body: JSON.stringify({ token: challenge.token }),
+          });
+          if (!response.ok) throw new Error("Согласование не выполнено. Обновите табель и проверьте состояние.");
+          byId("status").textContent = `Согласовано строк: ${(await response.json()).approved_count}`;
+          refreshAfter = true;
+        } catch (error) {
+          byId("status").textContent = error.message || "Согласование не выполнено";
+        } finally {
+          busy = false;
+          updateSelection();
+          if (refreshAfter) await refresh();
+        }
+      }
+
+      function download(url, filename) {
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = filename;
+        anchor.rel = "noopener";
+        document.body.append(anchor);
+        anchor.click();
+        anchor.remove();
+      }
+
+      byId("export").addEventListener("click", () => {
+        download(`/api/export?date=${encodeURIComponent(date)}`, `easy-mail-timesheet-${date}.xlsx`);
+        byId("status").textContent = "Экспортируются только согласованные записи этой даты";
+      });
+      byId("backup").addEventListener("click", () => {
+        download(`/api/backup?date=${encodeURIComponent(date)}`, `easy-mail-timesheet-${date}.json`);
+        byId("status").textContent = "Формируется резервная копия выбранной даты";
+      });
+      byId("restore-file").addEventListener("change", async (event) => {
+        const file = event.target.files?.[0];
+        if (!file) return;
+        if (file.size > 600_000) {
+          byId("status").textContent = "Файл больше допустимого лимита 600 КБ";
+          event.target.value = "";
+          return;
+        }
+        busy = true;
+        updateSelection();
+        try {
+          const backup = JSON.parse(await file.text());
+          const response = await fetch("/api/restore", {
+            method: "POST",
+            headers: { "content-type": "application/json", "x-easy-mail-workspace": "1" },
+            body: JSON.stringify({ backup }),
+          });
+          const result = await response.json();
+          if (!response.ok) throw new Error(result.error?.message || "Резервная копия не восстановлена");
+          byId("status").textContent = `Восстановлено как черновики: ${result.restored_count}`;
+        } catch (error) {
+          byId("status").textContent = error.message || "Файл резервной копии не удалось прочитать";
+        } finally {
+          busy = false;
+          event.target.value = "";
+          updateSelection();
+          await refresh();
+        }
+      });
+
+      byId("refresh").addEventListener("click", refresh);
+      byId("approve-selected").addEventListener("click", () => {
+        const ids = new Set([...document.querySelectorAll("#entries input[type=checkbox]:checked")].map((node) => node.dataset.entryId));
+        approveEntries(state.timesheet.entries.filter((entry) => ids.has(entry.id)));
+      });
+      document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") refresh(); });
+      setInterval(refresh, 10_000);
+      refresh();
+    })();
+  </script>
+</body>
+</html>
