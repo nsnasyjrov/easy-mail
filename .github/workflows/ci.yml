@@ -47,6 +47,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -54,6 +57,7 @@ jobs:
           cache-dependency-path: sites/easy-mail-tms/package-lock.json
       - run: npm ci
         working-directory: sites/easy-mail-tms
+      - run: python -m pip install openpyxl==3.1.5
       - run: npm test
         working-directory: sites/easy-mail-tms
       - run: npm audit
