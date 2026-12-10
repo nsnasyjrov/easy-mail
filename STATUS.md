@@ -8,12 +8,12 @@
 
 ## EM-003 — Persistent TMS Workspace
 
-**State: EM-003-R1 remediation in progress on `codex/em-003-tms-intelligence`; no cloud resources created or deployed.** Current worktree began at `8d67bb2dc80dcd7d48d83ed7d18902a8c9c1ede0`. Changes are local and not yet published; the final SHA/CI result will be recorded after commit and push. The former local-SQLite architecture remains superseded.
+**State: EM-003-R1 local remediation committed on `codex/em-003-tms-intelligence`; push/Actions result pending. No cloud resources created or deployed.** Remediation SHA: `2545a2ca4ac1ceaf8d67692eb6f345a6ea759879`, based on `8d67bb2dc80dcd7d48d83ed7d18902a8c9c1ede0`. The former local-SQLite architecture remains superseded.
 
 - Fixed atomic optimistic concurrency using transaction-local D1 mutation guards across entry writes, approval, lifecycle transitions, audit/idempotency and restore. Read/summary/export/backup now use D1 batch snapshots.
 - Legacy TMS reference was inspected without copying its corporate HTML. Added the matching 11-column C:K worksheet layout, formula, hidden columns/rows, dimensions, Russian field labels, number format and header/title styling; export includes configured nickname and is returned by MCP as a bounded XLSX resource with SHA-256.
 - Added `TMS_settings_export` v1 dry-run/strict validation and explicit keep/replace conflict controls. Workspace now has manual row add/edit/copy, project/task favorites lookup/filtering, unique GT autofill, mismatch warnings, date/history navigation, daily norm setting and audited void/finalize/reopen.
-- Tests most recently observed: EM-003 Node/D1 36/36; root `scripts/check.py` 71 passed with Ruff and MyPy; `npm audit` 0 vulnerabilities; inline Workspace script syntax check and Wrangler deploy dry-run succeeded without upload. A few guard-validation and dead-code cleanup changes followed; rerun final checks before commit.
+- Tests at committed SHA: EM-003 Node/D1 36/36; root `scripts/check.py` 71 passed with Ruff and MyPy; `npm audit` 0 vulnerabilities; inline Workspace script syntax check and Wrangler deploy dry-run succeeded without upload. GitHub Actions has not yet been observed for this SHA.
 - Still missing: EM-003-E aliases/evidence resolver/mapping correction and historical XLSX/ODS import. Actual browser polling, Sites MCP binary-resource handling and remote D1 migrations remain unverified. Deployment/review authorization has not been granted by the legacy-reference request.
 - No production Mail Site, secret, Easy Finance, SMTP, corporate content, or original TMS HTML was modified/committed. No deployment, merge or cloud resource operation occurred.
 
