@@ -1,4 +1,8 @@
-# EM-003 TMS Intelligence Implementation Plan
+# SUPERSEDED — EM-003 Local SQLite Implementation Plan
+
+> **Do not execute.** Superseded on 2026-12-10 after the user selected option A (separate private staging Site + D1) in the architecture amendment. This plan targets local SQLite and conflicts with the current proposed design. A replacement plan requires approval of the amended design.
+
+# EM-003 TMS Intelligence Implementation Plan (archived)
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 

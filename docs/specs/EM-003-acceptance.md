@@ -1,15 +1,38 @@
 # EM-003 Acceptance Matrix
 
-**State:** design approved; implementation plan awaits review; implementation has not started. Detailed architecture and contracts are in [EM-003 design](../superpowers/specs/2026-12-10-em-003-tms-design.md) and [implementation plan](../superpowers/plans/2026-12-10-em-003-tms-intelligence.md).
+**State:** product architecture approved; local synthetic implementation authorized. Code implementation has not started yet. Cloud Site creation, D1 provisioning and deployment require separate approval after cost/billing review. Use synthetic data until separate employer/cloud-processing permission is confirmed.
 
-| Workstream | Required evidence | Status / gate |
-|---|---|---|
-| Historical import | XLSX + ODS synthetic fixtures; dry-run, content date extraction, SHA idempotency, provenance, separate conflicting revisions. | Not started; no corporate scan/import before employer authorization. |
-| Knowledge base | Projects, aliases, GT and INC remain separate; mappings show counts/date range/provenance; manual confirmations audited. | Not started |
-| Smart resolution | Confirmed/high/ambiguous/unknown rules explain evidence; ambiguity blocks silent selection; missing codes stay empty. | Not started |
-| Natural-language report | Synthetic Russian/English examples produce exact durations and complete user-reviewable rows without invented values. | Not started |
-| XLSX generation | Verified versioned template; formulas/styles/formatting preserved; injection-safe; warnings preserve user-entered hours. | Not started; template is unverified and not in repository. |
-| Work analytics | Uses selected revisions only, calls values submitted records, flags gaps/duplicates without automatic merge. | Not started |
-| MCP and file delivery | Local operation classes enforced; actual synthetic ChatGPT call and binary round-trip verified before claiming availability. | Not started; real data stays local. |
-| Privacy and security | Synthetic CI, bounded archive parsing, no corporate source files in Git/log/cloud, local protection gate documented. | Not started; employer permission/device encryption required for live data. |
-| CI and regression | Existing Python and Site Worker checks remain green; lint/types and synthetic tests pass on supported CI platforms. | Pending implementation |
+Architecture and rationale: [EM-003 design](../superpowers/specs/2026-12-10-em-003-tms-design.md), [ADR-0001](../adr/0001-tms-persistence.md). The previous local-SQLite implementation plan is superseded and must not be executed.
+
+| # | Acceptance scenario | Required evidence | Status |
+|---:|---|---|---|
+| 1 | Chat A creates a confirmed 2-hour entry | Draft created, exact version confirmed in Workspace | Not started |
+| 2 | Chat B reads the same daily timesheet and adds a separately confirmed 3-hour entry | Shared persisted rows; distinct approval evidence | Not started |
+| 3 | Chat C sees both entries and a 5-hour total | Same owner/date; totals exclude drafts and voided entries | Not started |
+| 4 | Workspace refresh shows the same rows and totals | D1-backed result after browser refresh | Not started |
+| 5 | Editing a confirmed entry resets approval | Version increments; old digest/approval rejected | Not started |
+| 6 | All clients see updated state; stale write cannot overwrite | Conflict response includes authorized current state | Not started |
+| 7 | Idempotent retry and changed-payload reuse | Same key+digest creates no duplicate; same key+different digest conflicts | Not started |
+| 8 | Concurrent edits | Optimistic concurrency detects conflict; no lost update | Not started |
+| 9 | Worker restart and Site redeploy | D1 records and applied migrations persist | Not started |
+| 10 | Next work date | Separate empty sheet; no carry-over | Not started |
+| 11 | XLSX export | Confirmed rows for the selected date only; snapshot version/digest evidence matches; export does not imply finalization | Not started |
+| 12 | Draft/unconfirmed entries block finalization | No silent confirmation or inclusion as confirmed | Not started |
+| 13 | Identity isolation | Unauthenticated and different Site user cannot read/change owner data | Not started |
+| 14 | Worker version update | D1 rows persist; migration state remains valid | Not started |
+| 15 | MCP cannot approve its own mutation | No confirm/void/finalize MCP tool; Workspace confirmation bound to version/digest | Not started |
+| 16 | Synthetic data boundary | No real mail, company history, attachments, task descriptions, templates or production secret in staging/CI/Git | Not started |
+| 17 | Resource and billing gate | Sites-created D1 account/billing mapping verified; free plan sufficient before provisioning | Blocked pending verification |
+| 18 | Corporate-data permission gate | Separate employer/data-processing permission documented before any real record enters cloud | Blocked pending permission |
+| 19 | Template-specific export | Authorized/sanitized equivalent template and structural comparison available | Blocked pending template |
+| 20 | Independent private staging acceptance | Actual Site MCP and Workspace calls, D1 persistence, isolation and binary transfer demonstrated | Not started |
+| 21 | ChatGPT is primary capture surface | Add/update draft from two distinct chats; both use the same owner/date sheet with no chat/session key | Not started |
+| 22 | MCP mutation summary | Every successful write returns changed-entry hours, date totals, confirmed/draft hours, configured norm, remaining/overage and current Workspace URL | Not started |
+| 23 | Workspace live updates | MCP changes appear via polling while page is open; no manual refresh; hidden page pauses polling | Not started |
+| 24 | Individual approval | Workspace shows every field for one exact entry version; stale digest/version cannot be approved | Not started |
+| 25 | Batch approval | Every selected row and aggregate is visible; one user action confirms exact selected versions atomically | Not started |
+| 26 | Date export | XLSX contains only confirmed entries from the selected date and records its version/digest | Not started |
+| 27 | Date backup restore | Portable backup corruption/oversize/wrong employee is rejected; valid restore creates drafts, not confirmed entries | Not started |
+| 28 | Synthetic Lex acceptance fixture | Demo project/task and pre-seeded daily entries are deterministic, explicitly synthetic, and resettable locally | Not started |
+
+No cloud integration, Site access, remote D1 behavior, or live ChatGPT call is claimed by this design document.
