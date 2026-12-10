@@ -1,6 +1,6 @@
 # Easy Mail
 
-Local-first Yandex Mail integration. EM-000 provides local read/search and guarded SMTP components; EM-001 prepares an owner-only Site-backed ChatGPT MCP with read-only mailbox tools. Yandex documents its Mail MCP as a preview. The hosted read-only path does not expose SMTP or mailbox mutations.
+Local-first Yandex Mail integration. EM-000 provides local read/search and guarded SMTP components; EM-001's owner-only Site-backed ChatGPT MCP has passed read-only live acceptance. Yandex documents its Mail MCP as a preview. The hosted read-only path does not expose SMTP or mailbox mutations.
 
 ## Requirements
 
@@ -59,7 +59,7 @@ SQLite stores only operation IDs, digests, state, expiry and Message-ID. Draft b
 
 The Site source is under `sites/easy-mail-readonly-mcp/`. It exposes `health_check`, `get_auth_status`, `list_folders`, `list_inbox`, `list_sent`, `search_messages`, `read_message`, `get_message_metadata`, `list_attachments`, and `get_attachment`. Sites enforces the existing owner-only access policy; the Worker requires Sites identity and calls only a fixed Yandex read-operation allowlist.
 
-The OAuth token is not in the Site environment yet. The Site owner must set `YANDEX_MCP_TOKEN` directly through the Sites runtime-secret UI, mark it secret, and redeploy. Never paste the value into chat. The official MCP's distinct read-only OAuth scope was not verified; see [security model](docs/security.md) and [acceptance matrix](docs/specs/EM-001-read-only-integration.md). EM-001 is not accepted until real ChatGPT calls read Inbox, Sent and the synthetic message, and ChatGPT can analyze the XLSX with the expected digest.
+The private Site's `YANDEX_MCP_TOKEN` is configured through the Sites runtime-secret UI and marked secret. Never paste the value into chat. EM-001 is accepted; live evidence and the remaining OAuth-scope limitation are recorded in the [acceptance matrix](docs/specs/EM-001-read-only-integration.md).
 
 Open the owner Site through [chatgpt.com/sites](https://chatgpt.com/sites), then choose **More actions → Settings** to configure hosted secrets. The site root now provides a private service/auth status page; it does not contain a token-entry form.
 
@@ -69,4 +69,4 @@ Open the owner Site through [chatgpt.com/sites](https://chatgpt.com/sites), then
 python scripts/check.py
 ```
 
-CI runs synthetic pytest, Ruff and MyPy on Ubuntu with Python 3.12 and 3.13 and on Windows with Python 3.13. It does not use real credentials or send mail. Local and Site live Yandex search, read, metadata and bounded attachment retrieval were checked against a synthetic test message; the attachment SHA-256 matched the expected original. Full schemas and anonymized response shapes are recorded under `docs/research/`. Direct Inbox/Sent page listing and XLSX cell analysis through the Site remain unverified. SMTP authorization remains unverified.
+CI runs synthetic pytest, Ruff and MyPy on Ubuntu with Python 3.12 and 3.13 and on Windows with Python 3.13. It does not use real credentials or send mail. Independent ChatGPT live acceptance confirmed Inbox/Sent listing, search, read, metadata, XLSX retrieval and content inspection; its SHA-256 matched the original. Full schemas and anonymized response shapes are recorded under `docs/research/`. SMTP authorization remains unverified. See [EM-002 — Secure Outbound Mail](docs/specs/EM-002-secure-outbound-mail.md) for the next phase specification.
