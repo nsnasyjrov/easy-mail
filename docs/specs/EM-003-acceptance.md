@@ -1,6 +1,6 @@
 # EM-003 Acceptance Matrix
 
-**State (EM-003-R2):** local synthetic acceptance implemented; GitHub Actions [48609472757](https://github.com/nsnasyjrov/easy-mail/actions/runs/48609472757) passed all five jobs on the published status/acceptance commit. Cloud Site creation, D1 provisioning and deployment remain blocked pending separate authorization and account/billing/quota evidence. The available Sites inventory contains no TMS staging Site and does not expose billing ownership or free-tier limits. No deployment is claimed.
+**State (EM-003-R2 + focused domain fix):** local synthetic acceptance implemented; the current Sites inventory has one existing private Easy Mail probe and no TMS staging Site. Cloud provisioning/deployment remains blocked pending account billing/quota evidence and separate confirmation that no additional charge will be incurred. See [staging readiness](../staging/EM-003-readiness.md). No deployment is claimed.
 
 Architecture and rationale: [EM-003 design](../superpowers/specs/2026-12-10-em-003-tms-design.md), [ADR-0001](../adr/0001-tms-persistence.md). The previous local-SQLite implementation plan is superseded and must not be executed.
 
@@ -47,5 +47,6 @@ Architecture and rationale: [EM-003 design](../superpowers/specs/2026-12-10-em-0
 | 39 | Historical XLSX/ODS import | Bounded dry-run, SHA-256 dedupe, explicit same-date revision handling, source provenance and observation-only integration | Passed locally: synthetic XLSX/ODS, read-only preview, apply, dedupe, revision-choice and expiry tests; hosted upload behavior unverified |
 | 40 | Independent XLSX interoperability | Generated report opens in an independent workbook reader and formula cache/style/hidden dimensions are checked | Passed locally with openpyxl: H10 formula/cache, header style, hidden A/row 4, nickname and empty report |
 | 41 | Real private staging readiness | Actual Site identity, D1 binding/account ownership/free-tier limits, fixture provisioning, migrations and MCP binary delivery | Blocked: no TMS Site/D1 exists in available Sites inventory; billing/quota evidence unavailable; nothing provisioned |
+| 42 | Mapping cardinality and defaults | Multiple INCs per project/GT, one GT across projects, project default GT suggestion for a supplied new INC, no INC inference from project-only lookup, concurrent corrections | Passed locally: synthetic D1/MCP/Workspace regression tests and migration 0007 active-INC uniqueness |
 
 No cloud integration, Site access, remote D1 behavior, or live ChatGPT call is claimed by this acceptance matrix.

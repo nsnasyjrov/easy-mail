@@ -1,5 +1,13 @@
 # Easy Mail — Handoff
 
+## EM-003-R2.1 focused domain fix
+
+- The mapping cardinality fix and synthetic regression tests are complete locally on `codex/em-003-tms-intelligence`; this follow-up is based on `e6645a13647c5fb10f76e31d10e04361018e00fb`. Full local checks passed; CI is pending publication.
+- Mapping conflicts are now scoped to the same explicit INC. Project/GT defaults (`client_task_code=''`) remain separate; one project/GT may serve many INCs and GT may map to multiple projects. Project-only resolution omits INC; a supplied new INC gets a GT suggestion only from a single confirmed project default.
+- Migration 0007 enforces one active mapping per non-empty INC, preventing races from leaving inconsistent active corrections. Regression tests cover multiple GTs per project, one GT across projects, independent INCs, default proposal, no project-only INC inference and simultaneous corrections.
+- Sites tooling currently shows the Plus plan and the existing private Easy Mail health probe only. It exposes no actual Sites/D1 quota, billing owner, hosting spend or provisioning-warning endpoint. No staging resource was created. With no evidence that provisioning is charge-free, the no-additional-charges condition is unresolved; request explicit go-ahead only after the user reviews this limitation.
+- Next: publish the focused SHA and confirm CI, then stop feature work for cross-chat acceptance. Do not provision until the billing/charge gate is resolved.
+
 ## EM-003-R2 active handoff
 
 - Branch: `codex/em-003-tms-intelligence`, based on published `2b8e1fdb1c66a7164c77a6e83e57920548006a72`. Implementation commit `bf36464f6e561bd8aac928a1933386d805032904`, CI fix `c173e422d7404f69dbf8d12bff334bb8c45237da`; pushed. GitHub Actions [48608865068](https://github.com/nsnasyjrov/easy-mail/actions/runs/48608865068) passed all five jobs on the code tree; this follow-up records the result.

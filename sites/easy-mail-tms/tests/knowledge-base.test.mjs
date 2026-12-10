@@ -127,3 +127,70 @@ test("Workspace corrections require known targets and explicit replacement of co
   const resolvedAlias = (await rpc("tms_resolve_codes", { project_code: "CORR ALIAS" }, correctionOwner)).structuredContent;
   assert.equal(resolvedAlias.resolved.project_code, "SYN-CORR-P2");
 });
+
+test("the same project and GT can serve independent INCs without replacing each other", async () => {
+  const manyOwner = `kb-many-inc-${crypto.randomUUID()}`;
+  await db.batch([
+    db.prepare("INSERT INTO projects(owner_id, project_code, project_name, synthetic) VALUES (?, 'SYN-MANY-P', 'Project', 1)").bind(manyOwner),
+    db.prepare("INSERT INTO activity_tasks(owner_id, task_code, task_name, synthetic) VALUES (?, 'SYN-MANY-GT', 'GT', 1)").bind(manyOwner),
+    db.prepare("INSERT INTO client_tasks(owner_id, task_code, task_name, synthetic) VALUES (?, 'SYN-MANY-I1', 'INC 1', 1), (?, 'SYN-MANY-I2', 'INC 2', 1)").bind(manyOwner, manyOwner),
+  ]);
+  const headers = { "content-type": "application/json", "oai-authenticated-user-id": manyOwner, origin: "https://tms.example.test", "x-easy-mail-workspace": "1" };
+  const add = (client_task_code) => server.fetch("https://tms.example.test/api/knowledge-base/mapping", {
+    method: "POST", headers, body: JSON.stringify({ project_code: "SYN-MANY-P", activity_task_code: "SYN-MANY-GT", client_task_code }),
+  });
+  assert.equal((await add("SYN-MANY-I1")).status, 201);
+  assert.equal((await add("SYN-MANY-I2")).status, 201);
+  const active = await db.prepare("SELECT client_task_code FROM knowledge_confirmed_mappings WHERE owner_id = ? AND active = 1 ORDER BY client_task_code").bind(manyOwner).all();
+  assert.deepEqual(active.results.map((row) => row.client_task_code), ["SYN-MANY-I1", "SYN-MANY-I2"]);
+});
+
+test("a project default GT is proposed for a new explicit INC without changing that INC", async () => {
+  const defaultOwner = `kb-default-${crypto.randomUUID()}`;
+  await db.batch([
+    db.prepare("INSERT INTO projects(owner_id, project_code, project_name, synthetic) VALUES (?, 'SYN-DEFAULT-P', 'Project', 1)").bind(defaultOwner),
+    db.prepare("INSERT INTO activity_tasks(owner_id, task_code, task_name, synthetic) VALUES (?, 'SYN-DEFAULT-GT', 'GT', 1)").bind(defaultOwner),
+    db.prepare("INSERT INTO knowledge_confirmed_mappings(owner_id, project_code, activity_task_code, client_task_code, source, created_at, updated_at) VALUES (?, 'SYN-DEFAULT-P', 'SYN-DEFAULT-GT', '', 'workspace_correction', 'now', 'now')").bind(defaultOwner),
+  ]);
+  const result = (await rpc("tms_resolve_codes", { project_code: "SYN-DEFAULT-P", client_task_code: "USER-SUPPLIED-INC-77" }, defaultOwner)).structuredContent;
+  assert.equal(result.status, "suggested");
+  assert.deepEqual(result.candidates, [{ project_code: "SYN-DEFAULT-P", activity_task_code: "SYN-DEFAULT-GT", client_task_code: "USER-SUPPLIED-INC-77", observation_count: 0 }]);
+});
+
+test("project-only resolution never infers an INC and a GT can belong to multiple projects", async () => {
+  const sharedGtOwner = `kb-shared-gt-${crypto.randomUUID()}`;
+  await db.batch([
+    db.prepare("INSERT INTO projects(owner_id, project_code, project_name, synthetic) VALUES (?, 'SYN-SHARED-P1', 'Project 1', 1), (?, 'SYN-SHARED-P2', 'Project 2', 1)").bind(sharedGtOwner, sharedGtOwner),
+    db.prepare("INSERT INTO activity_tasks(owner_id, task_code, task_name, synthetic) VALUES (?, 'SYN-SHARED-GT', 'GT', 1), (?, 'SYN-SHARED-GT2', 'GT 2', 1)").bind(sharedGtOwner, sharedGtOwner),
+    db.prepare("INSERT INTO client_tasks(owner_id, task_code, task_name, synthetic) VALUES (?, 'SYN-SHARED-INC', 'INC', 1)").bind(sharedGtOwner),
+    db.prepare("INSERT INTO knowledge_confirmed_mappings(owner_id, project_code, activity_task_code, client_task_code, source, created_at, updated_at) VALUES (?, 'SYN-SHARED-P1', 'SYN-SHARED-GT', 'SYN-SHARED-INC', 'workspace_correction', 'now', 'now'), (?, 'SYN-SHARED-P1', 'SYN-SHARED-GT2', '', 'workspace_correction', 'now', 'now'), (?, 'SYN-SHARED-P2', 'SYN-SHARED-GT', '', 'workspace_correction', 'now', 'now')").bind(sharedGtOwner, sharedGtOwner, sharedGtOwner),
+  ]);
+  const byProject = (await rpc("tms_resolve_codes", { project_code: "SYN-SHARED-P1" }, sharedGtOwner)).structuredContent;
+  assert.equal(byProject.status, "ambiguous");
+  assert.deepEqual(byProject.candidates.map((row) => row.activity_task_code), ["SYN-SHARED-GT", "SYN-SHARED-GT2"]);
+  assert.ok(byProject.candidates.every((row) => row.client_task_code === null));
+  const byGt = (await rpc("tms_resolve_codes", { activity_task_code: "SYN-SHARED-GT" }, sharedGtOwner)).structuredContent;
+  assert.equal(byGt.status, "ambiguous");
+  assert.deepEqual(byGt.candidates.map((row) => row.project_code), ["SYN-SHARED-P1", "SYN-SHARED-P2"]);
+});
+
+test("concurrent corrections for one INC leave exactly one active mapping", async () => {
+  const raceOwner = `kb-race-${crypto.randomUUID()}`;
+  await db.batch([
+    db.prepare("INSERT INTO projects(owner_id, project_code, project_name, synthetic) VALUES (?, 'SYN-RACE-P0', 'Project 0', 1), (?, 'SYN-RACE-P1', 'Project 1', 1), (?, 'SYN-RACE-P2', 'Project 2', 1)").bind(raceOwner, raceOwner, raceOwner),
+    db.prepare("INSERT INTO activity_tasks(owner_id, task_code, task_name, synthetic) VALUES (?, 'SYN-RACE-GT0', 'GT 0', 1), (?, 'SYN-RACE-GT1', 'GT 1', 1), (?, 'SYN-RACE-GT2', 'GT 2', 1)").bind(raceOwner, raceOwner, raceOwner),
+    db.prepare("INSERT INTO client_tasks(owner_id, task_code, task_name, synthetic) VALUES (?, 'SYN-RACE-INC', 'INC', 1)").bind(raceOwner),
+    db.prepare("INSERT INTO knowledge_confirmed_mappings(owner_id, project_code, activity_task_code, client_task_code, source, created_at, updated_at) VALUES (?, 'SYN-RACE-P0', 'SYN-RACE-GT0', 'SYN-RACE-INC', 'workspace_correction', 'now', 'now')").bind(raceOwner),
+  ]);
+  const headers = { "content-type": "application/json", "oai-authenticated-user-id": raceOwner, origin: "https://tms.example.test", "x-easy-mail-workspace": "1" };
+  const post = (project_code, activity_task_code) => server.fetch("https://tms.example.test/api/knowledge-base/mapping", {
+    method: "POST", headers, body: JSON.stringify({ project_code, activity_task_code, client_task_code: "SYN-RACE-INC", replace_existing: true }),
+  });
+  const responses = await Promise.all([post("SYN-RACE-P1", "SYN-RACE-GT1"), post("SYN-RACE-P2", "SYN-RACE-GT2")]);
+  const active = await db.prepare("SELECT project_code FROM knowledge_confirmed_mappings WHERE owner_id = ? AND client_task_code = 'SYN-RACE-INC' AND active = 1").bind(raceOwner).all();
+  assert.equal(active.results.length, 1);
+  assert.deepEqual(responses.map((response) => response.status), [201, 201]);
+  await assert.rejects(db.prepare(
+    "INSERT INTO knowledge_confirmed_mappings(owner_id, project_code, activity_task_code, client_task_code, source, created_at, updated_at) VALUES (?, 'SYN-RACE-P1', 'SYN-RACE-GT1', 'SYN-RACE-INC', 'workspace_correction', 'now', 'now')",
+  ).bind(raceOwner).run());
+});

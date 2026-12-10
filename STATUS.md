@@ -8,6 +8,10 @@
 
 ## EM-003 — Persistent TMS Workspace
 
+**Focused domain fix (EM-003-R2.1):** project/GT cardinality now permits multiple INCs per project/GT and a shared GT across projects. Blank INC identifies a project-level GT default; an explicitly supplied new INC receives only a suggestion from one confirmed default and remains unchanged. Project-only lookup does not return an old INC. Migration 0007's active-INC unique index guards concurrent corrections. Synthetic regression tests cover these cases. Full local checks passed; the published SHA's CI result is the release gate.
+
+**Staging billing gate:** Sites inventory returned the existing private Easy Mail health probe only; no TMS Site exists. The authenticated plan is Plus and Sites documentation says Sites are available to Plus/Pro, with shared usage/storage limits and up to 10 GB per Site database. Neither Sites nor account usage tools expose this account's Sites/D1 quota, hosting spend, billing owner, or a provisioning warning. No Site was created; charges cannot be verified as zero, so staging remains blocked pending user confirmation after review of that limitation. Details: [staging readiness](docs/staging/EM-003-readiness.md).
+
 **State: EM-003-R2 local implementation published; staging remains blocked. No cloud resources created or deployed.** The current changes add exact KB resolution/mapping corrections, bounded XLSX/ODS historical import, fail-closed unresolved project checks and independent XLSX workbook validation. The former local-SQLite architecture remains superseded.
 
 **Implementation commit:** `bf36464f6e561bd8aac928a1933386d805032904`; CI config fix `c173e422d7404f69dbf8d12bff334bb8c45237da`; status/acceptance commit `4580cc8519de824ef5a14f3cbf6ef7fba7992f25`. GitHub Actions [48609472757](https://github.com/nsnasyjrov/easy-mail/actions/runs/48609472757) passed all five jobs on the status/acceptance commit.

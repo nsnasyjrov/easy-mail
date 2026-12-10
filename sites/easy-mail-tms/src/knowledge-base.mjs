@@ -68,7 +68,13 @@ export async function resolveCodes(db, ownerId, input) {
     if (!raw) continue;
     const result = await exactIdentifier(db, ownerId, field, raw);
     if (result?.ambiguous) aliasAmbiguities.push({ field: field[0], candidates: result.ambiguous });
-    else if (!result) unknownIdentifiers.push({ field: field[0], value: raw });
+    else if (!result && field[0] === "client_task_code" && resolvedInputs.project_code &&
+        ["exact", "confirmed_alias"].includes(identifierMatches.project_code)) {
+      // An explicitly supplied, new INC is valid input for a project default.
+      // Preserve it verbatim; only the GT is proposed from a confirmed default.
+      resolvedInputs.client_task_code = raw;
+      identifierMatches.client_task_code = "user_supplied";
+    } else if (!result) unknownIdentifiers.push({ field: field[0], value: raw });
     else {
       resolvedInputs[field[0]] = result.code;
       identifierMatches[field[0]] = result.match;
@@ -90,7 +96,7 @@ export async function resolveCodes(db, ownerId, input) {
     }
   }
   const mappings = await db.prepare(
-    `SELECT project_code, activity_task_code, client_task_code FROM knowledge_confirmed_mappings
+    `SELECT DISTINCT project_code, activity_task_code, ${resolvedInputs.client_task_code ? "client_task_code" : "'' AS client_task_code"} FROM knowledge_confirmed_mappings
      WHERE ${conditions.join(" AND ")} ORDER BY project_code, activity_task_code, client_task_code LIMIT 51`,
   ).bind(...bind).all();
   if (mappings.results?.length === 1) {
@@ -112,6 +118,27 @@ export async function resolveCodes(db, ownerId, input) {
     return { status: "ambiguous", resolved: null, candidates, unknown_identifiers: [] };
   }
 
+  if (resolvedInputs.project_code && resolvedInputs.client_task_code) {
+    const defaults = await db.prepare(
+      `SELECT DISTINCT project_code, activity_task_code, '' AS client_task_code FROM knowledge_confirmed_mappings
+       WHERE owner_id = ? AND active = 1 AND project_code = ? AND client_task_code = ''
+       ORDER BY activity_task_code LIMIT 51`,
+    ).bind(ownerId, resolvedInputs.project_code).all();
+    if (defaults.results?.length) {
+      const candidates = defaults.results.slice(0, 50).map((row) => ({
+        ...mappingOutput(row),
+        client_task_code: provided.get("client_task_code"),
+      }));
+      return {
+        status: candidates.length > 1 ? "ambiguous" : "suggested",
+        resolved: null,
+        candidates,
+        evidence: { confirmed_mapping: false, project_default_gt: candidates.length === 1, observation_count: 0, legacy_favorite_count: 0 },
+        unknown_identifiers: [],
+      };
+    }
+  }
+
   const observationConditions = ["owner_id = ?"];
   const observationBind = [ownerId];
   for (const key of ["project_code", "activity_task_code", "client_task_code"]) {
@@ -120,11 +147,17 @@ export async function resolveCodes(db, ownerId, input) {
       observationBind.push(resolvedInputs[key]);
     }
   }
+  const observationIncClause = resolvedInputs.client_task_code
+    ? "COALESCE(client_task_code, '') AS client_task_code"
+    : "'' AS client_task_code";
+  const observationGroup = resolvedInputs.client_task_code
+    ? "project_code, activity_task_code, client_task_code"
+    : "project_code, activity_task_code";
   const observed = await db.prepare(
     `SELECT project_code, COALESCE(activity_task_code, '') AS activity_task_code,
-       COALESCE(client_task_code, '') AS client_task_code, COUNT(*) AS observation_count
+       ${observationIncClause}, COUNT(*) AS observation_count
      FROM knowledge_observations WHERE active = 1 AND ${observationConditions.join(" AND ")}
-     GROUP BY project_code, activity_task_code, client_task_code
+     GROUP BY ${observationGroup}
      ORDER BY observation_count DESC, project_code, activity_task_code, client_task_code LIMIT 51`,
   ).bind(...observationBind).all();
   const favorites = await favoriteSuggestions(db, ownerId, resolvedInputs);
@@ -222,14 +255,13 @@ export async function confirmCodeMapping(db, ownerId, input) {
       .bind(ownerId, code, code));
   }
   const overlaps = [];
-  if (activityTaskCode) overlaps.push("activity_task_code = ?");
   if (clientTaskCode) overlaps.push("client_task_code = ?");
-  const overlapArgs = [ownerId, ...(activityTaskCode ? [activityTaskCode] : []), ...(clientTaskCode ? [clientTaskCode] : [])];
-  const existing = await db.prepare(
+  const overlapArgs = [ownerId, ...(clientTaskCode ? [clientTaskCode] : [])];
+  const existing = clientTaskCode ? await db.prepare(
     `SELECT project_code, activity_task_code, client_task_code FROM knowledge_confirmed_mappings
-     WHERE owner_id = ? AND active = 1 AND (${overlaps.join(" OR ")})
-     ORDER BY project_code, activity_task_code, client_task_code LIMIT 51`,
-  ).bind(...overlapArgs).all();
+     WHERE owner_id = ? AND active = 1 AND ${overlaps.join(" AND ")}
+     ORDER BY project_code, activity_task_code LIMIT 51`,
+  ).bind(...overlapArgs).all() : { results: [] };
   const conflicting = (existing.results ?? []).filter((row) =>
     row.project_code !== projectCode || row.activity_task_code !== activityTaskCode || row.client_task_code !== clientTaskCode);
   if (conflicting.length && input.replace_existing !== true) {
@@ -257,7 +289,21 @@ export async function confirmCodeMapping(db, ownerId, input) {
   statements.push(db.prepare(
     "INSERT INTO knowledge_mapping_audit(id, owner_id, action, mapping_json, payload_digest, created_at) VALUES (?, ?, ?, ?, ?, ?)",
   ).bind(audit.id, audit.owner_id, audit.action, audit.mapping_json, audit.payload_digest, audit.created_at));
-  await db.batch(statements);
+  try {
+    await db.batch(statements);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    if (clientTaskCode && message.includes("knowledge_confirmed_mappings.owner_id, knowledge_confirmed_mappings.client_task_code")) {
+      const current = await db.prepare(
+        `SELECT project_code, activity_task_code, client_task_code FROM knowledge_confirmed_mappings
+         WHERE owner_id = ? AND client_task_code = ? AND active = 1 ORDER BY updated_at DESC LIMIT 1`,
+      ).bind(ownerId, clientTaskCode).first();
+      throw new TmsError("mapping_conflict", "An active mapping already exists; explicitly review and replace it", {
+        mappings: current ? [mappingOutput(current)] : [],
+      });
+    }
+    throw error;
+  }
   return { ...mapping, replaced_count: conflicting.length };
 }
 
