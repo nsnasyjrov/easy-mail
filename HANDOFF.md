@@ -2,10 +2,10 @@
 
 ## Current state
 
-- Root branch: `codex/em-001-read-only-integration`; the existing private Site is deployed with the read-only Worker (`has_mcp=true`, deployment `appgdep_6b1a86b125ec8191b21d7277187e0dd3`, Site source commit `fba1cf72c696b9e74445c8a75dac5a45635b85b4`). No merge, SMTP work, or Easy Finance changes.
+- Root branch: `codex/em-001-read-only-integration`; root implementation commit `617aa9591b07064626bee2836ab786014e3491a5`. The existing private Site is deployed with the read-only Worker (`has_mcp=true`, deployment `appgdep_6b1a86b125ec8191b21d7277187e0dd3`, Site source commit `fba1cf72c696b9e74445c8a75dac5a45635b85b4`). No merge, SMTP work, or Easy Finance changes.
 - Site source is tracked under `sites/easy-mail-readonly-mcp/`; it uses the owner-only Site and requires Sites-injected identity, exposing only read operations.
 - Site runtime secrets are empty. No Yandex token has been transferred or sent through this chat.
-- Synthetic Worker tests: 15 passed; build succeeded. Full root `py -3.13 scripts/check.py` passed (71 Python tests, Ruff, MyPy). Root branch push and GitHub Actions still need to be recorded after final source review.
+- Synthetic Worker tests: 15 passed; build succeeded. Full root `py -3.13 scripts/check.py` passed (71 Python tests, Ruff, MyPy). GitHub Actions run [48531522831](https://github.com/nsnasyjrov/easy-mail/actions/runs/48531522831) passed on Ubuntu 3.12/3.13 and Windows 3.13.
 - The existing ChatGPT health call reached the deployed Site, but this conversation still exposes the cached one-tool health-probe schema. Confirm all ten tools in a fresh ChatGPT chat.
 - Site title is now `Easy Mail`. The generated plugin metadata still carries the old short description; the native Site metadata tool does not expose a description field, and App-backed plugin updates preserve presentation. Resolve the visible description during plugin refresh if Sites exposes a supported setting.
 - Previously verified local Yandex acceptance is documented in STATUS and EM-000 matrix; it does not count as Site/ChatGPT mail acceptance.

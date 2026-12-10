@@ -2,6 +2,8 @@
 
 **State:** the updated private Site is deployed with MCP capability and synthetic tests pass; live mail access is blocked until the owner sets the Yandex token as a Site runtime secret. No token has been moved to the cloud. Branch: `codex/em-001-read-only-integration`.
 
+**Implementation SHA before the verification note:** `617aa9591b07064626bee2836ab786014e3491a5`.
+
 ## Implemented in this branch
 
 - Site Worker exposes exactly ten owner-authenticated MCP tools: `health_check`, `get_auth_status`, `list_folders`, `list_inbox`, `list_sent`, `search_messages`, `read_message`, `get_message_metadata`, `list_attachments`, and `get_attachment`.
@@ -16,6 +18,7 @@
 - `node --test sites/easy-mail-readonly-mcp/tests/worker.test.mjs`: 15 passed. Covers tool surface, missing identity/secret, denied mutations, Yandex argument mapping, provider pagination, folder ambiguity, untrusted mail text, attachment resource and size, SSRF/redirect protections, and token redaction.
 - Live Yandex read acceptance completed earlier on the synthetic message `EM000-LIVE-20261209T172005Z-E95850`; local attachment SHA-256 matched the expected original. This was performed by the local adapter, not by the new Site Worker.
 - The existing ChatGPT `health_check` was called successfully by the user and again after the latest deployment. The connected plugin metadata/tool inventory in this conversation remains the earlier health-probe snapshot; refresh all ten tool definitions in a new ChatGPT chat.
+- GitHub Actions run [48531522831](https://github.com/nsnasyjrov/easy-mail/actions/runs/48531522831) passed on Ubuntu Python 3.12/3.13 and Windows Python 3.13, including Site Worker tests and build.
 
 ## Blockers
 
