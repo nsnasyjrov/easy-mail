@@ -8,6 +8,13 @@
 - Sites tooling currently shows the Plus plan and the existing private Easy Mail health probe only. It exposes no actual Sites/D1 quota, billing owner, hosting spend or provisioning-warning endpoint. No staging resource was created. With no evidence that provisioning is charge-free, the no-additional-charges condition is unresolved; request explicit go-ahead only after the user reviews this limitation.
 - Next milestone: real cross-chat staging acceptance. Stop feature work here. No staging Site/D1 was created: Sites/account tooling exposes Plus and Codex limits, but not actual Sites/D1 quota, billing owner, hosting spend or provisioning warnings. Proceed only after the user separately confirms the no-additional-charge constraint is satisfied and authorizes provisioning.
 
+## EM-003-R2.2 targeted corrections
+
+- Code hardening: map replacements now carry an expected digest of the currently active INC mapping; the D1 update is constrained to the exact reviewed row and guarded atomically. Concurrent stale replacements return 409 with current mappings/digest; they cannot silently overwrite the winning correction.
+- Resolver hardening: confirmed mappings for a known INC in a different project are returned as ambiguous candidates; project default GT is used only for a newly supplied INC when no GT was provided.
+- Targeted tests demonstrated both defects before the fix and now pass. Full local suite: 55 EM-003 tests, 71 Python tests, Ruff/MyPy passed. CI pending for the follow-up commit.
+- No Site or D1 changes have been made yet in this phase.
+
 ## EM-003-R2 active handoff
 
 - Branch: `codex/em-003-tms-intelligence`, based on published `2b8e1fdb1c66a7164c77a6e83e57920548006a72`. Implementation commit `bf36464f6e561bd8aac928a1933386d805032904`, CI fix `c173e422d7404f69dbf8d12bff334bb8c45237da`; pushed. GitHub Actions [48608865068](https://github.com/nsnasyjrov/easy-mail/actions/runs/48608865068) passed all five jobs on the code tree; this follow-up records the result.

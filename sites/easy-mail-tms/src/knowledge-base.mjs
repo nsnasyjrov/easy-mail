@@ -1,4 +1,4 @@
-import { canonicalJson, sha256, TmsError } from "./repository.mjs";
+import { appendMutationGuard, canonicalJson, isMutationGuardFailure, sha256, TmsError } from "./repository.mjs";
 
 const CODE_FIELDS = [
   ["project_code", "project", "projects", "project_code"],
@@ -50,6 +50,33 @@ function mappingOutput(row, observationCount = 0) {
     client_task_code: row.client_task_code || null,
     observation_count: observationCount,
   };
+}
+
+async function mappingDigest(rows) {
+  const stableRows = rows.map((row) => ({
+    project_code: row.project_code,
+    activity_task_code: row.activity_task_code,
+    client_task_code: row.client_task_code,
+    updated_at: row.updated_at,
+  })).sort((a, b) => canonicalJson(a).localeCompare(canonicalJson(b)));
+  return sha256(canonicalJson(stableRows));
+}
+
+async function activeIncMappings(db, ownerId, clientTaskCode) {
+  const result = await db.prepare(
+    `SELECT project_code, activity_task_code, client_task_code, updated_at FROM knowledge_confirmed_mappings
+     WHERE owner_id = ? AND active = 1 AND client_task_code = ?
+     ORDER BY project_code, activity_task_code LIMIT 51`,
+  ).bind(ownerId, clientTaskCode).all();
+  return result.results ?? [];
+}
+
+async function mappingConflict(db, ownerId, clientTaskCode) {
+  const rows = await activeIncMappings(db, ownerId, clientTaskCode);
+  return new TmsError("mapping_conflict", "An active mapping changed; review the current mapping before replacing it", {
+    mappings: rows.map((row) => mappingOutput(row)),
+    mapping_digest: await mappingDigest(rows),
+  });
 }
 
 export async function resolveCodes(db, ownerId, input) {
@@ -118,7 +145,19 @@ export async function resolveCodes(db, ownerId, input) {
     return { status: "ambiguous", resolved: null, candidates, unknown_identifiers: [] };
   }
 
-  if (resolvedInputs.project_code && resolvedInputs.client_task_code) {
+  if (resolvedInputs.client_task_code && identifierMatches.client_task_code !== "user_supplied") {
+    const knownIncMappings = await activeIncMappings(db, ownerId, resolvedInputs.client_task_code);
+    if (knownIncMappings.length) {
+      return {
+        status: "ambiguous",
+        resolved: null,
+        candidates: await withObservationCounts(db, ownerId, knownIncMappings),
+        unknown_identifiers: [],
+      };
+    }
+  }
+
+  if (resolvedInputs.project_code && resolvedInputs.client_task_code && !provided.get("activity_task_code")) {
     const defaults = await db.prepare(
       `SELECT DISTINCT project_code, activity_task_code, '' AS client_task_code FROM knowledge_confirmed_mappings
        WHERE owner_id = ? AND active = 1 AND project_code = ? AND client_task_code = ''
@@ -254,18 +293,17 @@ export async function confirmCodeMapping(db, ownerId, input) {
     registryInserts.push(db.prepare(`INSERT INTO ${table}(owner_id, ${column}, ${nameColumn}, synthetic) VALUES (?, ?, ?, 0) ON CONFLICT DO NOTHING`)
       .bind(ownerId, code, code));
   }
-  const overlaps = [];
-  if (clientTaskCode) overlaps.push("client_task_code = ?");
-  const overlapArgs = [ownerId, ...(clientTaskCode ? [clientTaskCode] : [])];
-  const existing = clientTaskCode ? await db.prepare(
-    `SELECT project_code, activity_task_code, client_task_code FROM knowledge_confirmed_mappings
-     WHERE owner_id = ? AND active = 1 AND ${overlaps.join(" AND ")}
-     ORDER BY project_code, activity_task_code LIMIT 51`,
-  ).bind(...overlapArgs).all() : { results: [] };
-  const conflicting = (existing.results ?? []).filter((row) =>
+  const existingRows = clientTaskCode ? await activeIncMappings(db, ownerId, clientTaskCode) : [];
+  const conflicting = existingRows.filter((row) =>
     row.project_code !== projectCode || row.activity_task_code !== activityTaskCode || row.client_task_code !== clientTaskCode);
   if (conflicting.length && input.replace_existing !== true) {
-    throw new TmsError("mapping_conflict", "An active mapping already exists; explicitly review and replace it", { mappings: conflicting.map(mappingOutput) });
+    throw new TmsError("mapping_conflict", "An active mapping already exists; explicitly review and replace it", {
+      mappings: conflicting.map(mappingOutput), mapping_digest: await mappingDigest(existingRows),
+    });
+  }
+  if (conflicting.length && input.replace_existing === true) {
+    const currentDigest = await mappingDigest(existingRows);
+    if (input.expected_mapping_digest !== currentDigest) throw await mappingConflict(db, ownerId, clientTaskCode);
   }
 
   const now = new Date().toISOString();
@@ -277,9 +315,13 @@ export async function confirmCodeMapping(db, ownerId, input) {
   };
   const statements = [...registryInserts];
   if (conflicting.length && input.replace_existing === true) {
+    const exactRows = conflicting.map(() => "(project_code = ? AND activity_task_code = ?)").join(" OR ");
+    const rowValues = conflicting.flatMap((row) => [row.project_code, row.activity_task_code]);
     statements.push(db.prepare(
-      `UPDATE knowledge_confirmed_mappings SET active = 0, updated_at = ? WHERE owner_id = ? AND active = 1 AND (${overlaps.join(" OR ")})`,
-    ).bind(now, ...overlapArgs));
+      `UPDATE knowledge_confirmed_mappings SET active = 0, updated_at = ?
+       WHERE owner_id = ? AND client_task_code = ? AND active = 1 AND (${exactRows})`,
+    ).bind(now, ownerId, clientTaskCode, ...rowValues));
+    appendMutationGuard(statements, db, `mapping-${audit.id}`, conflicting.length);
   }
   statements.push(db.prepare(
     `INSERT INTO knowledge_confirmed_mappings(owner_id, project_code, activity_task_code, client_task_code, source, active, created_at, updated_at)
@@ -293,14 +335,8 @@ export async function confirmCodeMapping(db, ownerId, input) {
     await db.batch(statements);
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
-    if (clientTaskCode && message.includes("knowledge_confirmed_mappings.owner_id, knowledge_confirmed_mappings.client_task_code")) {
-      const current = await db.prepare(
-        `SELECT project_code, activity_task_code, client_task_code FROM knowledge_confirmed_mappings
-         WHERE owner_id = ? AND client_task_code = ? AND active = 1 ORDER BY updated_at DESC LIMIT 1`,
-      ).bind(ownerId, clientTaskCode).first();
-      throw new TmsError("mapping_conflict", "An active mapping already exists; explicitly review and replace it", {
-        mappings: current ? [mappingOutput(current)] : [],
-      });
+    if (clientTaskCode && (isMutationGuardFailure(error) || message.includes("knowledge_confirmed_mappings.owner_id, knowledge_confirmed_mappings.client_task_code"))) {
+      throw await mappingConflict(db, ownerId, clientTaskCode);
     }
     throw error;
   }

@@ -123,6 +123,7 @@
       let busy = false;
       let pendingSettings = null;
       let pendingHistoryImport = null;
+      let pendingMappingApproval = null;
       byId("date-label").textContent = date;
       byId("work-date").value = date;
 
@@ -468,18 +469,25 @@
           client_task_code: byId("mapping-inc").value.trim() || null,
           replace_existing: byId("mapping-replace").checked,
         };
+        const mappingKey = JSON.stringify([mapping.project_code, mapping.activity_task_code, mapping.client_task_code]);
+        if (mapping.replace_existing && pendingMappingApproval?.key === mappingKey) {
+          mapping.expected_mapping_digest = pendingMappingApproval.digest;
+        }
         if (!mapping.activity_task_code && !mapping.client_task_code) { byId("knowledge-status").textContent = "Укажите GT и/или INC."; return; }
         const details = `Проект: ${mapping.project_code}\nGT: ${mapping.activity_task_code || "—"}\nINC: ${mapping.client_task_code || "—"}${mapping.replace_existing ? "\nБудут заменены конфликтующие подтверждённые связи." : ""}`;
         if (!confirm(`Подтвердить эти поля?\n${details}`)) return;
         const response = await settingsPost("/api/knowledge-base/mapping", mapping);
         const result = await response.json();
         if (!response.ok) {
-          const conflicts = result.error?.details?.mappings || [];
+          const details = result.error?.details || {};
+          const conflicts = details.mappings || [];
+          if (details.mapping_digest) pendingMappingApproval = { key: mappingKey, digest: details.mapping_digest };
           byId("knowledge-status").textContent = conflicts.length
-            ? `Найдены подтверждённые конфликты: ${conflicts.map((item) => `${item.project_code} / ${item.activity_task_code || "—"} / ${item.client_task_code || "—"}`).join("; ")}. Проверьте их перед заменой.`
+            ? `Текущие подтверждённые связи: ${conflicts.map((item) => `${item.project_code} / ${item.activity_task_code || "—"} / ${item.client_task_code || "—"}`).join("; ")}. Проверьте их перед повторным подтверждением замены.`
             : result.error?.message || "Связь не сохранена.";
           return;
         }
+        pendingMappingApproval = null;
         byId("knowledge-status").textContent = `Связь подтверждена. Заменено прежних связей: ${result.replaced_count}.`;
       });
 
