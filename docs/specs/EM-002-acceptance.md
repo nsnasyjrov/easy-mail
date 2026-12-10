@@ -20,7 +20,7 @@
 | 14 | Cancellation and terminal status | `prepared`/`confirmed` may be cancelled before claim. `sending` and terminal states cannot be cancelled or regressed. External positive outcome is `smtp_accepted`, never `delivered`. | **Passed synthetically** |
 | 15 | Attachment limits and integrity | Base64 encoded size is bounded before decoding; local size/SHA-256 are calculated; invalid MIME/name and per-file/aggregate excess are rejected. | **Passed synthetically** |
 | 16 | Durable send journal | Message-ID/state are persisted before SMTP DATA. Post-acceptance SQLite failure and ambiguous DATA outcomes become terminal `unknown`. History is bounded and metadata-only. | **Passed synthetically** |
-| 17 | Windows regression and CI | `scripts/check.py` passed locally on Windows: 93 pytest tests, Ruff and strict MyPy. CI workflow includes Python 3.13 on `windows-latest`; CI run is pending publication of this branch. | **Local passed; CI pending** |
+| 17 | Windows regression and CI | `scripts/check.py` passed locally on Windows: 93 pytest tests, Ruff and strict MyPy. GitHub Actions [48647444446](https://github.com/nsnasyjrov/easy-mail/actions/runs/48647444446) passed all five jobs: Python 3.12/3.13, Windows Python 3.13, and D1 on Ubuntu/Windows. | **Passed** |
 | 18 | No production activity | No real messages, live SMTP AUTH, Site changes, Tunnel, corporate attachment, paid service or Easy Finance change. | **Confirmed for this iteration** |
 
 ## Release status
