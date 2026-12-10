@@ -16,3 +16,5 @@ htmlcov/
 outbox.sqlite3*
 artifacts/live-acceptance/
 sites/easy-mail-health-mxgeklvx/
+
+sites/easy-mail-readonly-mcp/dist/

@@ -1,29 +1,27 @@
-# EM-000 Status
+# EM-001 Status
 
-**State:** Live read-only acceptance against the personal Yandex test mailbox passed for search, read, metadata and attachment retrieval. A private Site-backed MCP with only `health_check` is published and installed. The user supplied a successful `health_check` result from a new ChatGPT chat (`structuredContent.status=ok`). This conversation's tool inventory still does not expose that plugin tool. The Yandex token remains only in Windows Credential Manager.
+**State:** the updated private Site is deployed with MCP capability and synthetic tests pass; live mail access is blocked until the owner sets the Yandex token as a Site runtime secret. No token has been moved to the cloud. Branch: `codex/em-001-read-only-integration`.
 
-## Live Yandex acceptance
+## Implemented in this branch
 
-- Credential Manager round trip and authenticated official MCP access succeeded. Token value was never printed. No Yandex expiry was supplied; provider-validation policy is active.
-- All 13 official tool descriptions and `inputSchema` values were captured in [live schemas](docs/research/live-yandex-mcp-schemas.json).
-- Live search revealed `subject_query`; the adapter maps the generic marker search to it. Search returned two copies with the exact synthetic marker.
-- Both copies were read and their metadata inspected. The body and personal fields were not retained or reported. Each had one `test-attachment.xlsx`.
-- Yandex attachment metadata uses `hid`, `file_name`, and a `download_link` object (`href`, `method: GET`, `templated: false`). The adapter now supports this live contract while keeping its HTTPS host allowlist, redirect prohibition and 20 MiB cap.
-- Both 4,925-byte attachments downloaded successfully. SHA-256 matched the local synthetic original: `81d2d8f81d849ba4589ddcf270e838a2c4794d02c23767e2c0e3d4e934421988`.
-- Latencies: `tools/list` 575.7 / 514.4 / 605.1 ms (mean 565.1); search 2,139.2 ms; `get_message` 1,906.8 ms; `read_message` 2,261.3 ms; attachment metadata 1,753.9 ms; download 473.1 ms.
-- An anonymized response-shape record is in [live observations](docs/research/live-yandex-mcp-observations.md).
+- Site Worker exposes exactly ten owner-authenticated MCP tools: `health_check`, `get_auth_status`, `list_folders`, `list_inbox`, `list_sent`, `search_messages`, `read_message`, `get_message_metadata`, `list_attachments`, and `get_attachment`.
+- Yandex calls use the fixed official endpoint and an explicit allowlist. Mutation tools and arbitrary provider calls are rejected locally.
+- Inbox/Sent folders resolve from live folder metadata and fail closed on ambiguity. Search maps only to captured Yandex arguments; cursor continuation passes only the opaque cursor. Result sorting is page-local and marked as not provider-guaranteed.
+- Provider calls, response bodies, attachment downloads, input and outputs are bounded; redirects are rejected. OAuth is sent only to Yandex MCP, never to attachment hosts. Mail text and files are marked untrusted.
+- Sites platform identity is required. The existing Site access policy remains custom/owner-only; its secret list is still empty. Latest deployment `appgdep_6b1a86b125ec8191b21d7277187e0dd3` succeeded (`has_mcp=true`, Site source commit `fba1cf72c696b9e74445c8a75dac5a45635b85b4`).
+- The current ChatGPT tool inventory still exposes the cached health-probe schema only. A successful health call reached the deployed Site, but tool-schema refresh must be confirmed from a new ChatGPT chat after publication.
 
-## ChatGPT Sites probe
+## Verification
 
-- Created and published a separate owner-only Site-backed MCP. Deployment succeeded with `has_mcp=true`. It exposes only `health_check`, requires the Sites-injected user identity, and has no Yandex token, mailbox access, or write tools.
-- The Site plugin is already installed in the account (`suggest_plugins` reported `already_installed`). Its permission state is “Use my default”. The user reports a successful direct ChatGPT tool call with `status: ok` and `Easy Mail MCP is healthy`; this API conversation still does not expose the tool for an independent second call.
-- The future secret and server allowlist design is documented in [Sites MCP security design](docs/research/sites-mcp-security-design.md). No token was copied to Site secrets. No Easy Finance changes, paid services or public listener were used.
+- `node --test sites/easy-mail-readonly-mcp/tests/worker.test.mjs`: 15 passed. Covers tool surface, missing identity/secret, denied mutations, Yandex argument mapping, provider pagination, folder ambiguity, untrusted mail text, attachment resource and size, SSRF/redirect protections, and token redaction.
+- Live Yandex read acceptance completed earlier on the synthetic message `EM000-LIVE-20261209T172005Z-E95850`; local attachment SHA-256 matched the expected original. This was performed by the local adapter, not by the new Site Worker.
+- The existing ChatGPT `health_check` was called successfully by the user and again after the latest deployment. The connected plugin metadata/tool inventory in this conversation remains the earlier health-probe snapshot; refresh all ten tool definitions in a new ChatGPT chat.
 
-## Verification and remaining blockers
+## Blockers
 
-- Yandex adapter + attachment tests: 12 passed after the live-contract fix. `scripts/check.py`: 71 passed; Ruff and MyPy passed. GitHub Actions run [48366589904](https://github.com/nsnasyjrov/easy-mail/actions/runs/48366589904) passed on Ubuntu Python 3.12/3.13 and Windows Python 3.13 for code commit `c590ed129293c8efbd9311aeb4a9ceefc779c9ac`.
-- ChatGPT invocation is confirmed by the user-provided result; independent invocation from this conversation remains unavailable because the tool is absent from its tool inventory.
-- A future mailbox-enabled Site requires separate authorization to move a dedicated Yandex token into hosted runtime secrets. Provider-supported read-only OAuth scope was not verified. Current Site intentionally has no mailbox capability.
-- SMTP OAuth and `easy-mail verify-smtp` remain unconfigured; no email was submitted or modified.
+1. Owner must add `YANDEX_MCP_TOKEN` directly in the private Site runtime-secret UI, mark it secret, and redeploy. Do not send the value in chat. Then confirm only that the key was installed.
+2. Verify that a new ChatGPT chat refreshes the generated plugin to expose all ten tools; the present conversation has a stale one-tool schema. The Sites title now says Easy Mail, while the connected plugin's short description still reflects the old health-probe wording; its metadata update path is not exposed by the Sites tool.
+3. Perform the acceptance sequence from ChatGPT: auth status, inbox, sent, exact-marker search, message read, attachment download and SHA-256 comparison. Do not report EM-001 complete until the XLSX can be analyzed from ChatGPT with the expected hash.
+4. SMTP, sending and mailbox mutations remain excluded.
 
-See [acceptance matrix](docs/specs/EM-000-technical-spike.md), [security model](docs/security.md), and [handoff](HANDOFF.md).
+See [EM-001 acceptance matrix](docs/specs/EM-001-read-only-integration.md), [security model](docs/security.md), and [handoff](HANDOFF.md).

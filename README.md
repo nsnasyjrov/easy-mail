@@ -1,6 +1,6 @@
 # Easy Mail
 
-Local-first MCP gateway for reading Yandex Mail and submitting email through SMTP XOAUTH2. EM-000 is a technical spike. Yandex documents its Mail MCP as a preview; SMTP sending is implemented separately because the official MCP does not send mail.
+Local-first Yandex Mail integration. EM-000 provides local read/search and guarded SMTP components; EM-001 prepares an owner-only Site-backed ChatGPT MCP with read-only mailbox tools. Yandex documents its Mail MCP as a preview. The hosted read-only path does not expose SMTP or mailbox mutations.
 
 ## Requirements
 
@@ -55,10 +55,16 @@ Only then, if outbound sending has separately been enabled with `easy-mail send 
 
 SQLite stores only operation IDs, digests, state, expiry and Message-ID. Draft bodies and attachments remain in bounded memory and expire. An OS-level lock gives one process ownership of the outbox; after a crash, in-flight sends become `unknown`.
 
+## EM-001 ChatGPT read-only integration
+
+The Site source is under `sites/easy-mail-readonly-mcp/`. It exposes `health_check`, `get_auth_status`, `list_folders`, `list_inbox`, `list_sent`, `search_messages`, `read_message`, `get_message_metadata`, `list_attachments`, and `get_attachment`. Sites enforces the existing owner-only access policy; the Worker requires Sites identity and calls only a fixed Yandex read-operation allowlist.
+
+The OAuth token is not in the Site environment yet. The Site owner must set `YANDEX_MCP_TOKEN` directly through the Sites runtime-secret UI, mark it secret, and redeploy. Never paste the value into chat. The official MCP's distinct read-only OAuth scope was not verified; see [security model](docs/security.md) and [acceptance matrix](docs/specs/EM-001-read-only-integration.md). EM-001 is not accepted until real ChatGPT calls read Inbox, Sent and the synthetic message, and ChatGPT can analyze the XLSX with the expected digest.
+
 ## Checks and limitations
 
 ```powershell
 python scripts/check.py
 ```
 
-CI runs synthetic pytest, Ruff and MyPy on Ubuntu with Python 3.12 and 3.13 and on Windows with Python 3.13. It does not use real credentials or send mail. Live Yandex search, read, metadata and bounded attachment retrieval were checked against a synthetic test message; full schemas and anonymized response shapes are recorded under `docs/research/`. The user reports a successful ChatGPT call to a separate private Site-backed MCP probe that exposes only `health_check`; SMTP authorization remains unverified.
+CI runs synthetic pytest, Ruff and MyPy on Ubuntu with Python 3.12 and 3.13 and on Windows with Python 3.13. It does not use real credentials or send mail. Local live Yandex search, read, metadata and bounded attachment retrieval were checked against a synthetic test message; full schemas and anonymized response shapes are recorded under `docs/research/`. The earlier ChatGPT `health_check` call was successful; live mailbox calls through the new Site are pending. SMTP authorization remains unverified.
