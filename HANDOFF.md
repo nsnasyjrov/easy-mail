@@ -6,7 +6,7 @@
 - Implemented in the working tree: exact owner-scoped project/GT/INC resolver, aliases and explicit mapping corrections; favorites/history remain suggestions until confirmed; nullable GT; MCP resolver tool; finalization/export guard for unresolved projects; consistent read snapshots and committed mutation responses; independent openpyxl XLSX verification; bounded XLSX/ODS preview/apply with SHA-256 dedupe, revision decisions, provenance and expiry.
 - Local checks: EM-003 Node/D1 51/51; root 71 pytest with Ruff and MyPy passed; npm audit 0 vulnerabilities; Workspace inline script syntax passed; local Wrangler dry-run bundled without upload; migrations 0001–0006 applied and the documented synthetic seed ran locally. openpyxl verified generated XLSX formula cache, styles, hidden dimensions, nickname and empty-report handling. Synthetic XLSX/ODS import, hash dedupe, revision decisions, stale/expired preview tests passed.
 - Staging readiness is blocked: Sites inventory contains no TMS staging Site. Available Sites controls expose neither billing owner nor D1 free-tier/quota evidence. Hosting/Wrangler templates are prepared with explicit unresolved Site/D1 placeholders. No cloud resource was created or deployed.
-- Next: verify the final documentation-only commit's Actions run. No merge or deployment.
+- Local EM-003-R2 implementation and release checks are complete. Remaining gates are external: staging Site/D1 IDs, account/billing/free-tier evidence and separate provisioning/deployment authorization. No merge or deployment was performed.
 - Production Mail Site, secrets, Easy Finance, EM-002, SMTP and corporate files remain untouched. No real data was used.
 
 ## Current state
