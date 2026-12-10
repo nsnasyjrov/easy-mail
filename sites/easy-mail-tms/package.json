@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "pretest": "node scripts/build-staging-site.mjs",
     "test": "node --test",
     "test:watch": "node --test --watch",
     "dev": "wrangler dev --ip 127.0.0.1",
@@ -11,6 +12,7 @@
     "db:seed:local": "wrangler d1 execute easy-mail-tms-local --local --file=fixtures/synthetic.sql"
   },
   "devDependencies": {
+    "esbuild": "0.28.2",
     "wrangler": "4.173.0"
   },
   "dependencies": {

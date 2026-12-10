@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { createTestHarness } from "wrangler";
+import { initializeSyntheticFixtures } from "../src/staging-fixtures.mjs";
 
 const server = createTestHarness({ workers: [{ configPath: "./wrangler.toml" }] });
 const worker = server.getWorker();
@@ -61,6 +62,18 @@ test("MCP lists only the intended draft/read tools with strict schemas", async (
     "work_date", "task_name", "work_description", "duration_hundredths", "idempotency_key", "expected_timesheet_version",
   ]);
   assert.equal(add.inputSchema.additionalProperties, false);
+});
+
+test("synthetic staging fixtures are owner-scoped and idempotent", async () => {
+  const fixtureOwner = "staging-fixture-owner";
+  await initializeSyntheticFixtures(db, fixtureOwner, "SYN-001", "2026-12-10");
+  await initializeSyntheticFixtures(db, fixtureOwner, "SYN-001", "2026-12-10");
+  const project = await db.prepare("SELECT project_name, synthetic FROM projects WHERE owner_id = ? AND project_code = 'DEMO-ALPHA'").bind(fixtureOwner).first();
+  const mapping = await db.prepare("SELECT project_code, activity_task_code, client_task_code FROM knowledge_confirmed_mappings WHERE owner_id = ? AND client_task_code = 'INC-SYN-901' AND active = 1").bind(fixtureOwner).first();
+  assert.deepEqual(project, { project_name: "Synthetic Alpha Delivery", synthetic: 1 });
+  assert.deepEqual(mapping, { project_code: "DEMO-ALPHA", activity_task_code: "GT-SYN-101", client_task_code: "INC-SYN-901" });
+  const otherOwner = await db.prepare("SELECT COUNT(*) AS count FROM projects WHERE owner_id = 'another-owner' AND project_code = 'DEMO-ALPHA'").first();
+  assert.equal(otherOwner.count, 0);
 });
 
 test("two ChatGPT chats append to one owner/date sheet and receive current summaries", async () => {

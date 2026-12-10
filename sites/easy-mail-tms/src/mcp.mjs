@@ -3,6 +3,7 @@ import { TmsService } from "./service.mjs";
 import { createDateBackup } from "./backup.mjs";
 import { digestBytes, exportConfirmedDate, XLSX_TYPE } from "./export.mjs";
 import { resolveCodes } from "./knowledge-base.mjs";
+import { initializeSyntheticFixtures } from "./staging-fixtures.mjs";
 
 const PROTOCOL_VERSION = "2026-07-28";
 const MAX_BODY_BYTES = 32 * 1024;
@@ -141,6 +142,9 @@ async function callTool(name, args, request, env) {
   const employeeId = env.TMS_EMPLOYEE_ID;
   if (!ownerId || !employeeId) throw new TmsError("not_configured", "TMS identity is not configured");
   const date = args.work_date ?? currentDate(env.TMS_TIMEZONE ?? "Europe/Moscow");
+  if (env.TMS_STAGING_FIXTURES === "1") {
+    await initializeSyntheticFixtures(env.DB, ownerId, employeeId, date);
+  }
   const service = new TmsService(env.DB, { workspaceBaseUrl: new URL(request.url).origin });
 
   switch (name) {
