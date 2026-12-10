@@ -8,9 +8,9 @@
 
 ## EM-003 — Persistent TMS Workspace
 
-**State: EM-003-R2 local implementation complete; GitHub Actions/publication pending. No cloud resources created or deployed.** The current changes add exact KB resolution/mapping corrections, bounded XLSX/ODS historical import, fail-closed unresolved project checks and independent XLSX workbook validation. The former local-SQLite architecture remains superseded.
+**State: EM-003-R2 local implementation published; staging remains blocked. No cloud resources created or deployed.** The current changes add exact KB resolution/mapping corrections, bounded XLSX/ODS historical import, fail-closed unresolved project checks and independent XLSX workbook validation. The former local-SQLite architecture remains superseded.
 
-**Implementation commit:** `bf36464f6e561bd8aac928a1933386d805032904` on `codex/em-003-tms-intelligence`; CI run and final documentation commit are pending.
+**Implementation commit:** `bf36464f6e561bd8aac928a1933386d805032904`; CI config fix `c173e422d7404f69dbf8d12bff334bb8c45237da`. GitHub Actions [48608865068](https://github.com/nsnasyjrov/easy-mail/actions/runs/48608865068) passed all five jobs on `c173e422`; the final commit also updates this status document.
 
 - Fixed atomic optimistic concurrency using transaction-local D1 mutation guards across entry writes, approval, lifecycle transitions, audit/idempotency and restore. Read/summary/export/backup now use D1 batch snapshots.
 - Legacy TMS reference was inspected without copying its corporate HTML. Added the matching 11-column C:K worksheet layout, formula, hidden columns/rows, dimensions, Russian field labels, number format and header/title styling; export includes configured nickname and is returned by MCP as a bounded XLSX resource with SHA-256.
@@ -18,7 +18,7 @@
 - Tests at code SHA: EM-003 Node/D1 36/36; root `scripts/check.py` 71 passed with Ruff and MyPy; `npm audit` 0 vulnerabilities; inline Workspace script syntax check and Wrangler deploy dry-run succeeded without upload. Actions passed on the published documentation SHA, including the same code tree.
 - EM-003-R2: resolver accepts exact project/GT/INC identifiers and confirmed aliases/mappings; ambiguous and unknown codes remain unresolved. Legacy favorites and imported history are suggestions/evidence only until an explicit Workspace confirmation. Nullable GT is supported. Import accepts bounded XLSX/ODS, stores only exact codes/date/hours/provenance, deduplicates by SHA-256, and requires explicit revision choice.
 - Local checks: EM-003 Node/D1 `51 passed`; root `scripts/check.py` `71 passed`, Ruff and MyPy passed; `npm audit` 0 vulnerabilities; inline Workspace JavaScript syntax passed; local Wrangler dry-run bundled successfully without upload; migrations 0001–0006 applied locally and only the documented synthetic fixture was seeded. Openpyxl independently read formula cache/style/hidden dimensions; synthetic XLSX/ODS preview/apply, expiry, dedupe and revision scenarios passed.
-- GitHub Actions and the resulting published SHA are pending the final commit/push. Final external evidence will be recorded below after the run completes.
+- The final branch head after documentation update is recorded by Git; the implementation code was verified by all CI jobs at `c173e422`. The final documentation-only commit has its own Actions run.
 - Actual browser polling, Sites MCP binary-resource handling, remote migration/persistence and Workspace boundary remain unverified. Current Sites inventory shows no EM-003 staging Site; Sites data available here does not expose billing owner or free-tier quotas. Staging is blocked pending evidence and separate authorization.
 - No production Mail Site, secret, Easy Finance, SMTP, corporate content, or original TMS HTML was modified/committed. No deployment, merge or cloud resource operation occurred.
 

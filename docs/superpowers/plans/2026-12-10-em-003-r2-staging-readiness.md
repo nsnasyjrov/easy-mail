@@ -70,4 +70,4 @@
 - [x] Make the local synthetic seed reproducible; document the future staging migration/persistence/approval/MCP binary acceptance procedure.
 - [x] Reconcile finalization and other acceptance statuses; update STATUS and HANDOFF.
 - [x] Run final local checks: 51 Node/D1, 71 Python, Ruff, MyPy, npm audit, migrations/seed and Wrangler dry-run.
-- [ ] Run GitHub Actions on the final SHA; publish the branch without merge or deployment.
+- [x] Run GitHub Actions: [48608865068](https://github.com/nsnasyjrov/easy-mail/actions/runs/48608865068) passed all five jobs on the implementation tree; publish the branch without merge or deployment.

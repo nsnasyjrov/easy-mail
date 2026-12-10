@@ -1,6 +1,6 @@
 # EM-003 Acceptance Matrix
 
-**State (EM-003-R2):** local synthetic acceptance implemented and under final CI verification. Cloud Site creation, D1 provisioning and deployment remain blocked pending separate authorization and account/billing/quota evidence. The available Sites inventory contains no TMS staging Site and does not expose billing ownership or free-tier limits. No deployment is claimed.
+**State (EM-003-R2):** local synthetic acceptance implemented; GitHub Actions [48608865068](https://github.com/nsnasyjrov/easy-mail/actions/runs/48608865068) passed all five jobs on the code tree. Cloud Site creation, D1 provisioning and deployment remain blocked pending separate authorization and account/billing/quota evidence. The available Sites inventory contains no TMS staging Site and does not expose billing ownership or free-tier limits. No deployment is claimed.
 
 Architecture and rationale: [EM-003 design](../superpowers/specs/2026-12-10-em-003-tms-design.md), [ADR-0001](../adr/0001-tms-persistence.md). The previous local-SQLite implementation plan is superseded and must not be executed.
 

@@ -2,11 +2,11 @@
 
 ## EM-003-R2 active handoff
 
-- Branch: `codex/em-003-tms-intelligence`, based on published `2b8e1fdb1c66a7164c77a6e83e57920548006a72`. Implementation commit: `bf36464f6e561bd8aac928a1933386d805032904`; CI and branch push remain pending.
+- Branch: `codex/em-003-tms-intelligence`, based on published `2b8e1fdb1c66a7164c77a6e83e57920548006a72`. Implementation commit `bf36464f6e561bd8aac928a1933386d805032904`, CI fix `c173e422d7404f69dbf8d12bff334bb8c45237da`; pushed. GitHub Actions [48608865068](https://github.com/nsnasyjrov/easy-mail/actions/runs/48608865068) passed all five jobs on the code tree; this follow-up records the result.
 - Implemented in the working tree: exact owner-scoped project/GT/INC resolver, aliases and explicit mapping corrections; favorites/history remain suggestions until confirmed; nullable GT; MCP resolver tool; finalization/export guard for unresolved projects; consistent read snapshots and committed mutation responses; independent openpyxl XLSX verification; bounded XLSX/ODS preview/apply with SHA-256 dedupe, revision decisions, provenance and expiry.
 - Local checks: EM-003 Node/D1 51/51; root 71 pytest with Ruff and MyPy passed; npm audit 0 vulnerabilities; Workspace inline script syntax passed; local Wrangler dry-run bundled without upload; migrations 0001–0006 applied and the documented synthetic seed ran locally. openpyxl verified generated XLSX formula cache, styles, hidden dimensions, nickname and empty-report handling. Synthetic XLSX/ODS import, hash dedupe, revision decisions, stale/expired preview tests passed.
 - Staging readiness is blocked: Sites inventory contains no TMS staging Site. Available Sites controls expose neither billing owner nor D1 free-tier/quota evidence. Hosting/Wrangler templates are prepared with explicit unresolved Site/D1 placeholders. No cloud resource was created or deployed.
-- Next: commit and push this branch; verify GitHub Actions; record resulting SHA and CI result. Do not merge or deploy.
+- Next: verify the final documentation-only commit's Actions run. No merge or deployment.
 - Production Mail Site, secrets, Easy Finance, EM-002, SMTP and corporate files remain untouched. No real data was used.
 
 ## Current state
