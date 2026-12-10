@@ -61,6 +61,8 @@ The Site source is under `sites/easy-mail-readonly-mcp/`. It exposes `health_che
 
 The OAuth token is not in the Site environment yet. The Site owner must set `YANDEX_MCP_TOKEN` directly through the Sites runtime-secret UI, mark it secret, and redeploy. Never paste the value into chat. The official MCP's distinct read-only OAuth scope was not verified; see [security model](docs/security.md) and [acceptance matrix](docs/specs/EM-001-read-only-integration.md). EM-001 is not accepted until real ChatGPT calls read Inbox, Sent and the synthetic message, and ChatGPT can analyze the XLSX with the expected digest.
 
+Open the owner Site through [chatgpt.com/sites](https://chatgpt.com/sites), then choose **More actions → Settings** to configure hosted secrets. The site root now provides a private service/auth status page; it does not contain a token-entry form.
+
 ## Checks and limitations
 
 ```powershell

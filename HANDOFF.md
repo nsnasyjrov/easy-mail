@@ -2,17 +2,19 @@
 
 ## Current state
 
-- Root branch: `codex/em-001-read-only-integration`; root implementation commit `617aa9591b07064626bee2836ab786014e3491a5`. The existing private Site is deployed with the read-only Worker (`has_mcp=true`, deployment `appgdep_6b1a86b125ec8191b21d7277187e0dd3`, Site source commit `fba1cf72c696b9e74445c8a75dac5a45635b85b4`). No merge, SMTP work, or Easy Finance changes.
+- Root branch: `codex/em-001-read-only-integration`. The existing private Site now responds on `/` with a minimal owner-authenticated status page and keeps `/mcp` with ten read-only tools (`has_mcp=true`, deployment `appgdep_6b1a8ba51bb08191a886fa0d0a0261f4`, Site source commit `cce0a96a89976b552e583dcc31d3fba1e3fe949e`). No merge, SMTP work, or Easy Finance changes.
 - Site source is tracked under `sites/easy-mail-readonly-mcp/`; it uses the owner-only Site and requires Sites-injected identity, exposing only read operations.
 - Site runtime secrets are empty. No Yandex token has been transferred or sent through this chat.
-- Synthetic Worker tests: 15 passed; build succeeded. Full root `py -3.13 scripts/check.py` passed (71 Python tests, Ruff, MyPy). GitHub Actions run [48531522831](https://github.com/nsnasyjrov/easy-mail/actions/runs/48531522831) passed on Ubuntu 3.12/3.13 and Windows 3.13.
+- Synthetic Worker tests: 17 passed; build succeeded. Full root `py -3.13 scripts/check.py` passed (71 Python tests, Ruff, MyPy). Latest root CI run before this change: [48531961650](https://github.com/nsnasyjrov/easy-mail/actions/runs/48531961650); rerun is pending for the current root commit.
 - The existing ChatGPT health call reached the deployed Site, but this conversation still exposes the cached one-tool health-probe schema. Confirm all ten tools in a fresh ChatGPT chat.
 - Site title is now `Easy Mail`. The generated plugin metadata still carries the old short description; the native Site metadata tool does not expose a description field, and App-backed plugin updates preserve presentation. Resolve the visible description during plugin refresh if Sites exposes a supported setting.
 - Previously verified local Yandex acceptance is documented in STATUS and EM-000 matrix; it does not count as Site/ChatGPT mail acceptance.
 
 ## Next required user action
 
-Install the Yandex OAuth token directly in the private Site's runtime environment as secret `YANDEX_MCP_TOKEN`, then redeploy. Do not paste the token into chat or send it to the agent. Confirm only that the secret was installed. Afterward verify that the key exists and is secret without reading its value, refresh the plugin tools in a new ChatGPT chat, and run all live ChatGPT acceptance checks.
+Open [Sites](https://chatgpt.com/sites), find Easy Mail, then select **More actions → Settings**. Add `YANDEX_MCP_TOKEN` in the hosted environment values and mark it secret. Use the private test account's dedicated token; never paste it into chat or send it to the agent. Publish to apply the new key, then confirm only that it is installed. Afterwards verify the key name/secret flag without reading its value, refresh the plugin tools in a new ChatGPT chat, and run live read-only acceptance.
+
+OpenAI's current [Sites management guide](https://learn.chatgpt.com/docs/sites/managing-a-site) documents this menu path. It provides no stable direct settings deep link; the direct entry is the [Sites list](https://chatgpt.com/sites).
 
 ## Safety and verification
 

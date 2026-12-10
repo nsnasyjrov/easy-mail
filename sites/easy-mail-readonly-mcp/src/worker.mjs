@@ -9,6 +9,68 @@ const RESPONSE_HEADERS = {
   "cache-control": "no-store",
   "x-content-type-options": "nosniff",
 };
+const HOME_HEADERS = {
+  "content-type": "text/html; charset=utf-8",
+  "cache-control": "no-store",
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "no-referrer",
+  "content-security-policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+};
+const HOME_PAGE = `<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Easy Mail</title>
+  <style>
+    :root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: Canvas; color: CanvasText; }
+    main { width: min(34rem, calc(100% - 2rem)); padding: 2rem; box-sizing: border-box; border: 1px solid color-mix(in srgb, CanvasText 18%, transparent); border-radius: 1rem; }
+    h1 { margin: 0 0 .4rem; font-size: 1.8rem; }
+    p { margin: .25rem 0 1.4rem; color: color-mix(in srgb, CanvasText 68%, transparent); }
+    dl { margin: 0; display: grid; grid-template-columns: 1fr auto; gap: .8rem 1rem; }
+    dt { font-weight: 600; } dd { margin: 0; text-align: right; }
+    .note { margin: 1.4rem 0 0; font-size: .9rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Easy Mail</h1>
+    <p>Приватный интерфейс чтения почты</p>
+    <dl>
+      <dt>MCP endpoint</dt><dd id="mcp-status">Доступен</dd>
+      <dt>Yandex authorization</dt><dd id="auth-status" aria-live="polite">Проверка…</dd>
+    </dl>
+    <p class="note">Секреты и содержимое писем на этой странице не отображаются.</p>
+  </main>
+  <script>
+    (async () => {
+      const status = document.getElementById("auth-status");
+      try {
+        const response = await fetch("/mcp", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            jsonrpc: "2.0", id: "site-status", method: "tools/call",
+            params: { name: "get_auth_status", arguments: {} }
+          })
+        });
+        if (!response.ok) throw new Error("status unavailable");
+        const payload = await response.json();
+        const auth = payload?.result?.structuredContent;
+        if (typeof auth?.authenticated !== "boolean") throw new Error("status unavailable");
+        status.textContent = auth.authenticated
+          ? "Подключено"
+          : auth.configured ? "Не удалось подтвердить" : "Секрет не настроен";
+      } catch {
+        status.textContent = "Статус недоступен";
+      }
+    })();
+  </script>
+</body>
+</html>`;
 
 const TOOL_DEFINITIONS = [
   ["health_check", "Check the private Easy Mail MCP endpoint. Does not access email or credentials.", {}],
@@ -305,6 +367,11 @@ function createWorker(fetchImpl = (...args) => globalThis.fetch(...args)) {
   return {
     async fetch(request, env = {}) {
       const url = new URL(request.url);
+      if (url.pathname === "/") {
+        if (!request.headers.get("oai-authenticated-user-id")) return new Response("Authentication required", { status: 401 });
+        if (request.method !== "GET") return new Response("Method not allowed", { status: 405, headers: { allow: "GET" } });
+        return new Response(HOME_PAGE, { status: 200, headers: HOME_HEADERS });
+      }
       if (url.pathname !== "/mcp") return new Response("Not found", { status: 404 });
       if (request.method !== "POST") return new Response("Method not allowed", { status: 405, headers: { allow: "POST" } });
       if (!request.headers.get("oai-authenticated-user-id")) return new Response("Authentication required", { status: 401 });

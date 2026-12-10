@@ -10,7 +10,7 @@ The tracked Site Worker exposes exactly ten operations: `health_check`, `get_aut
 
 All inputs and provider responses are size-limited; upstream calls have timeouts and redirects are disabled. The attachment flow takes message and attachment identifiers, then accepts only HTTPS GET metadata links from exact Yandex attachment hosts. It never forwards the OAuth token to the download host, caps bytes, returns SHA-256, and labels the resource untrusted. Mail text is returned as Markdown with an explicit untrusted-content marker; remote images are not fetched. Errors are sanitized.
 
-The Site runtime variable `YANDEX_MCP_TOKEN` must be installed by the owner through the Sites secret UI and marked secret. The agent must not receive the token in chat. After user confirmation that the key is installed, verify only its key name and secret flag, never its value.
+The Site runtime variable `YANDEX_MCP_TOKEN` must be installed by the owner through **Sites → Easy Mail → More actions → Settings**, as a hosted secret. Open the [Sites list](https://chatgpt.com/sites); no direct settings URL is exposed by the Sites API. Publish the Site to apply a newly added key. The agent must not receive the token in chat. After user confirmation that the key is installed, verify only its key name and secret flag, never its value. This follows the official [Sites management guide](https://learn.chatgpt.com/docs/sites/managing-a-site).
 
 ## OAuth scope and residual risk
 

@@ -18,6 +18,26 @@ async function rpc(method, params) {
   return response.json();
 }
 
+test("private home page displays service and credential status without exposing secrets", async () => {
+  const response = await worker.fetch(new Request("https://site.test/", { headers: { "oai-authenticated-user-id": "synthetic-user" } }), {});
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type"), /text\/html/);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.match(response.headers.get("content-security-policy"), /connect-src 'self'/);
+  const html = await response.text();
+  assert.match(html, /Easy Mail/);
+  assert.match(html, /MCP endpoint/);
+  assert.match(html, /Yandex authorization/);
+  assert.match(html, /get_auth_status/);
+  assert.match(html, /fetch\("\/mcp"/);
+  assert.equal(html.includes("synthetic-token"), false);
+});
+
+test("private home page requires the Sites-injected identity", async () => {
+  const response = await worker.fetch(new Request("https://site.test/"));
+  assert.equal(response.status, 401);
+});
+
 test("Sites identity is required before MCP calls", async () => {
   const response = await worker.fetch(request("tools/list", {}, "probe", false));
   assert.equal(response.status, 401);
