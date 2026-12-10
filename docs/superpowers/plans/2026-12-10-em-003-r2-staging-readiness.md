@@ -69,5 +69,5 @@
 - [x] Inspect available authenticated Sites ownership/access read-only; record that billing/free-tier evidence is unavailable. No resource creation or deployment.
 - [x] Make the local synthetic seed reproducible; document the future staging migration/persistence/approval/MCP binary acceptance procedure.
 - [x] Reconcile finalization and other acceptance statuses; update STATUS and HANDOFF.
-- [ ] Run final local checks and GitHub Actions on the final SHA; publish the branch without merge or deployment.
-
+- [x] Run final local checks: 51 Node/D1, 71 Python, Ruff, MyPy, npm audit, migrations/seed and Wrangler dry-run.
+- [ ] Run GitHub Actions on the final SHA; publish the branch without merge or deployment.

@@ -10,6 +10,8 @@
 
 **State: EM-003-R2 local implementation complete; GitHub Actions/publication pending. No cloud resources created or deployed.** The current changes add exact KB resolution/mapping corrections, bounded XLSX/ODS historical import, fail-closed unresolved project checks and independent XLSX workbook validation. The former local-SQLite architecture remains superseded.
 
+**Implementation commit:** `bf36464f6e561bd8aac928a1933386d805032904` on `codex/em-003-tms-intelligence`; CI run and final documentation commit are pending.
+
 - Fixed atomic optimistic concurrency using transaction-local D1 mutation guards across entry writes, approval, lifecycle transitions, audit/idempotency and restore. Read/summary/export/backup now use D1 batch snapshots.
 - Legacy TMS reference was inspected without copying its corporate HTML. Added the matching 11-column C:K worksheet layout, formula, hidden columns/rows, dimensions, Russian field labels, number format and header/title styling; export includes configured nickname and is returned by MCP as a bounded XLSX resource with SHA-256.
 - Added `TMS_settings_export` v1 dry-run/strict validation and explicit keep/replace conflict controls. Workspace now has manual row add/edit/copy, project/task favorites lookup/filtering, unique GT autofill, mismatch warnings, date/history navigation, daily norm setting and audited void/finalize/reopen.

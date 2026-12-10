@@ -291,4 +291,3 @@ export async function confirmProjectAlias(db, ownerId, input) {
   ).bind(ownerId, normalizedAlias).all();
   return { alias: normalizedAlias, project_code: projectCode, ambiguous: (candidates.results?.length ?? 0) > 1 };
 }
-
