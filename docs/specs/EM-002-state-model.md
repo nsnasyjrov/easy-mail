@@ -47,7 +47,7 @@ Each operation is immutable. A material edit, recipient change, subject/body/hea
 - The local CLI is the only writer of `confirmed`; a tool call can query approval status but cannot create it.
 - Send claim is transactional and single-use. A repeat call returns current state and never re-enters SMTP.
 - Only a process that owns the outbox lock performs startup recovery. It converts stale `sending` to `unknown`, and all `prepared`/`confirmed` operations to `payload_lost`, never `failed` or sendable.
-- Any unresolved `unknown` blocks all subsequent send claims until a local CLI-only owner reconciliation records a Sent-folder check against the retained Message-ID. `unknown` remains terminal; reconciliation cannot retry it.
+- Any unresolved `unknown` or `sending` operation blocks all subsequent send claims. This closes the in-process gap when SMTP accepted but SQLite could not record `smtp_accepted`; after process recovery, stale `sending` becomes `unknown`. A local CLI-only owner reconciliation records a Sent-folder check against the retained Message-ID. `unknown` remains terminal; reconciliation cannot retry it.
 - SMTP is never called unless the complete volatile payload is available and its digest matches the durable journal.
 - Cancellation is allowed only from `prepared` or `confirmed`; it is terminal. A send that has atomically claimed `sending` cannot be cancelled.
 - Terminal states never regress. `superseded` is terminal; a content change after any terminal state creates a new operation, not a transition out of a terminal state.
@@ -63,3 +63,7 @@ Each operation is immutable. A material edit, recipient change, subject/body/hea
 | SMTP DATA receives explicit negative final response | `failed` only when rejection is unambiguous |
 | Disconnect/timeout after DATA may have started, no final response, process crash, or SQLite completion error after positive SMTP acceptance | `unknown`, Message-ID retained, no automatic retry |
 | Final positive SMTP response and durable journal completion | `smtp_accepted` |
+
+## Repeated send requests
+
+`mail_request_send` is idempotent by operation identity. If the operation is already `sending` or terminal (`smtp_accepted`, `failed`, `unknown`, `expired`, `cancelled`, `superseded`, or `payload_lost`), the service returns the structured current status and does not invoke SMTP. If the operation is still `prepared`/`confirmed`, normal approval, enablement, revision, payload-integrity and unresolved-outcome checks apply. A status replay never clears an unknown barrier.

@@ -27,6 +27,11 @@ def main() -> None:
     serve = subparsers.add_parser("serve", help="run the local MCP server")
     serve.add_argument("--transport", choices=("stdio", "http"), default="stdio")
     serve.add_argument("--port", type=int, default=8000)
+    serve.add_argument(
+        "--synthetic-mode",
+        action="store_true",
+        help="use temporary synthetic storage and disable all mailbox/SMTP access",
+    )
     auth = subparsers.add_parser(
         "auth", help="store a Yandex OAuth token in Windows Credential Manager"
     )
@@ -72,8 +77,8 @@ def main() -> None:
             print(f"Deleted {args.kind} token from Windows Credential Manager.")
         return
 
-    store = WindowsKeyringStore()
     if args.command == "auth-gateway":
+        store = WindowsKeyringStore()
         if args.action == "delete":
             store.delete("gateway_http_token")
             print("Local HTTP bearer token deleted.")
@@ -83,6 +88,7 @@ def main() -> None:
             print(f"Configure this bearer token in the local client: {token}")
         return
     if args.command == "send":
+        store = WindowsKeyringStore()
         if args.action == "enable":
             phrase = input("Type ENABLE OUTBOUND EMAIL to enable local SMTP sends: ")
             if phrase != "ENABLE OUTBOUND EMAIL":
@@ -94,13 +100,18 @@ def main() -> None:
             print("Outbound SMTP is disabled locally.")
         return
     if args.command == "approve":
-        approve_operation(args.operation_id, client=ApprovalChannelClient(store))
+        approve_operation(
+            args.operation_id, client=ApprovalChannelClient(WindowsKeyringStore())
+        )
         return
     if args.command == "reconcile":
-        reconcile_unknown_operation(args.operation_id, client=ApprovalChannelClient(store))
+        reconcile_unknown_operation(
+            args.operation_id, client=ApprovalChannelClient(WindowsKeyringStore())
+        )
         return
 
     if args.command == "verify-smtp":
+        store = WindowsKeyringStore()
         email = os.getenv("YANDEX_EMAIL", "")
         smtp_token = OAuthTokenProvider("yandex_smtp", store)
         SmtpAdapter(
@@ -109,8 +120,14 @@ def main() -> None:
         print("SMTP authorization succeeded. No message was sent.")
         return
 
-    gateway = MailGateway(store=store)
-    approval_server = ApprovalChannelServer(gateway.outbox, store).start()
+    if args.synthetic_mode and args.transport != "stdio":
+        parser.error("synthetic mode is supported only with stdio transport")
+    gateway = (
+        MailGateway(synthetic_mode=True)
+        if args.synthetic_mode
+        else MailGateway(store=WindowsKeyringStore())
+    )
+    approval_server = ApprovalChannelServer(gateway.outbox, gateway.store).start()
     server = create_server(gateway)
     try:
         if args.transport == "http":
@@ -122,7 +139,7 @@ def main() -> None:
             server.run(transport="stdio")
     finally:
         approval_server.close()
-        gateway.outbox._journal.close()
+        gateway.close()
 
 def approve_operation(
     operation_id: str,

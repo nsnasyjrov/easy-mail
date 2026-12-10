@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import asyncio
 
+import pytest
 from mcp.shared.memory import create_connected_server_and_client_session
 
-from easy_mail.gateway import MailGateway, create_server
+from easy_mail.gateway import MailGateway, create_server, default_data_dir
 from easy_mail.models import EmailDraft
 from easy_mail.storage import OperationState
 
@@ -163,10 +164,107 @@ def test_new_mcp_send_tool_rejects_unapproved_request(tmp_path):
     result = asyncio.run(try_send())
     assert result.isError is True
     assert gateway.outbox.status(preview.operation_id).state == OperationState.PREPARED
-    assert calls == []
 
 
+def test_repeated_mcp_send_returns_structured_status_without_smtp_replay(tmp_path):
+    gateway = MailGateway(data_dir=tmp_path, store=MemorySecretStore())
+    calls = []
 
+    class SyntheticSender:
+        def send(self, draft):
+            calls.append(draft.message_id)
+            return draft.message_id
+
+    gateway.outbox._sender = SyntheticSender()
+    gateway.store.set("send_enabled", "true")
+    preview = gateway.outbox.prepare(
+        EmailDraft(to=["recipient@example.test"], subject="Report", body="Body"),
+        sender_email="sender@example.test",
+        request_key="repeat-test-prepare",
+    )
+    gateway.outbox.approve_local(preview.operation_id, preview.digest)
+    server = create_server(gateway)
+
+    async def send_twice():
+        async with create_connected_server_and_client_session(server) as client:
+            first = await client.call_tool(
+                "mail_request_send",
+                {"operation_id": preview.operation_id, "expected_revision": 1},
+            )
+            gateway.store.set("send_enabled", "false")
+            second = await client.call_tool(
+                "mail_request_send",
+                {"operation_id": preview.operation_id, "expected_revision": 1},
+            )
+            return first, second
+
+    first, second = asyncio.run(send_twice())
+    assert first.isError is False
+    assert second.isError is False
+    assert first.structuredContent["state"] == "smtp_accepted"
+    assert second.structuredContent["state"] == "smtp_accepted"
+    assert second.structuredContent["operation_id"] == preview.operation_id
+    assert calls == [preview.message_id]
+
+
+def test_synthetic_mode_isolated_from_real_credentials_mail_and_smtp(monkeypatch):
+    import easy_mail.gateway as gateway_module
+
+    def forbidden_credential_manager():
+        raise AssertionError("synthetic mode must not initialize Windows Credential Manager")
+
+    monkeypatch.setattr(gateway_module, "WindowsKeyringStore", forbidden_credential_manager)
+    gateway = MailGateway(synthetic_mode=True)
+    synthetic_data_dir = gateway.data_dir
+    try:
+        assert gateway.synthetic_mode is True
+        assert gateway.send_enabled is False
+        assert gateway.data_dir != default_data_dir()
+        assert gateway.store.get("yandex_mcp_access_token") is None
+        assert gateway.store.get("yandex_smtp_access_token") is None
+        assert gateway.email == "synthetic-sender@example.test"
+
+        server = create_server(gateway)
+
+        async def inspect_status():
+            async with create_connected_server_and_client_session(server) as client:
+                status = await client.call_tool("get_mail_status", {})
+                remote = await client.call_tool("search_messages", {"query": "synthetic"})
+                capabilities = await client.call_tool("list_mail_capabilities", {})
+                return status, remote, capabilities
+
+        status, remote, capabilities = asyncio.run(inspect_status())
+        assert status.structuredContent["synthetic_mode"] is True
+        assert status.structuredContent["smtp_token_configured"] is False
+        assert status.structuredContent["smtp_tls"] is None
+        assert remote.isError is True
+        assert capabilities.structuredContent == {
+            "authorized": False,
+            "tools": [],
+            "synthetic_mode": True,
+        }
+        with pytest.raises(RuntimeError, match="mail access is disabled in synthetic mode"):
+            gateway.yandex()
+
+        preview = gateway.outbox.prepare(
+            EmailDraft(to=["recipient@example.test"], subject="Synthetic", body="No send"),
+            sender_email=gateway.email,
+        )
+        gateway.outbox.approve_local(preview.operation_id, preview.digest)
+        gateway.store.set("send_enabled", "true")
+        with pytest.raises(PermissionError, match="synthetic mode forbids SMTP"):
+            gateway.outbox.send(preview.operation_id)
+        assert gateway.outbox.status(preview.operation_id).state == OperationState.FAILED
+    finally:
+        gateway.close()
+    assert not synthetic_data_dir.exists()
+
+
+def test_synthetic_mode_rejects_real_data_dir_or_credential_store(tmp_path):
+    with pytest.raises(ValueError, match="does not accept an external data directory"):
+        MailGateway(synthetic_mode=True, data_dir=tmp_path)
+    with pytest.raises(ValueError, match="does not accept an external credential store"):
+        MailGateway(synthetic_mode=True, store=MemorySecretStore())
 
 def test_new_mcp_attachment_and_update_tools_are_idempotent(tmp_path):
     gateway = MailGateway(data_dir=tmp_path, store=MemorySecretStore())

@@ -40,9 +40,39 @@ def test_send_requires_confirmation_and_is_single_use(tmp_path):
 
     assert result.state == OperationState.SENT
     assert sender.calls == 1
-    with pytest.raises(OutboxError, match="already"):
-        service.send(preview.operation_id)
+    repeated = service.send(preview.operation_id)
+    assert repeated.state == OperationState.SMTP_ACCEPTED
     assert sender.calls == 1
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        OperationState.SENDING,
+        OperationState.SMTP_ACCEPTED,
+        OperationState.FAILED,
+        OperationState.UNKNOWN,
+        OperationState.EXPIRED,
+        OperationState.CANCELLED,
+        OperationState.SUPERSEDED,
+        OperationState.PAYLOAD_LOST,
+    ],
+)
+def test_repeated_send_returns_existing_state_without_invoking_sender(tmp_path, state):
+    service, sender = make_service(tmp_path)
+    preview = service.prepare(
+        EmailDraft(to=["recipient@example.test"], subject="Report", body="Done")
+    )
+    service._journal._db.execute(
+        "UPDATE send_operations SET state = ? WHERE operation_id = ?",
+        (state.value, preview.operation_id),
+    )
+
+    result = service.send(preview.operation_id)
+
+    assert result.operation_id == preview.operation_id
+    assert result.state == state
+    assert sender.calls == 0
 
 
 def test_successful_send_releases_all_accounted_memory(tmp_path):
@@ -178,8 +208,8 @@ def test_send_after_restart_rejects_lost_payload_without_calling_smtp(tmp_path):
     restarted_journal = OutboxJournal(journal_path)
     restarted = OutboxService(restarted_journal, sender)
     assert restarted.status(preview.operation_id).state == OperationState.PAYLOAD_LOST
-    with pytest.raises(OutboxError, match="payload"):
-        restarted.send(preview.operation_id)
+    result = restarted.send(preview.operation_id)
+    assert result.state == OperationState.PAYLOAD_LOST
     assert sender.calls == 0
     restarted_journal.close()
 
@@ -220,8 +250,8 @@ def test_unknown_smtp_result_is_never_retried(tmp_path):
 
     assert result.state == OperationState.UNKNOWN
     assert result.message_id == preview.message_id
-    with pytest.raises(OutboxError, match="automatic retry is forbidden"):
-        service.send(preview.operation_id)
+    repeated = service.send(preview.operation_id)
+    assert repeated.state == OperationState.UNKNOWN
     assert sender.calls == 1
 
 
@@ -249,7 +279,7 @@ def test_unknown_blocks_new_operation_until_local_reconciliation(tmp_path):
         EmailDraft(to=["recipient@example.test"], subject="Second", body="Second body")
     )
     service.approve_local(second.operation_id, second.digest)
-    with pytest.raises(OutboxError, match="unresolved unknown"):
+    with pytest.raises(OutboxError, match="unresolved SMTP"):
         service.send(second.operation_id)
     assert sender.calls == 1
 
@@ -257,8 +287,8 @@ def test_unknown_blocks_new_operation_until_local_reconciliation(tmp_path):
     assert service.status(first.operation_id).state == OperationState.UNKNOWN
     result = service.send(second.operation_id)
     assert result.state == OperationState.SMTP_ACCEPTED
-    with pytest.raises(OutboxError, match="unknown; automatic retry"):
-        service.send(first.operation_id)
+    repeated = service.send(first.operation_id)
+    assert repeated.state == OperationState.UNKNOWN
     assert sender.calls == 2
     journal.close()
 
@@ -628,6 +658,47 @@ def test_sqlite_failure_after_smtp_acceptance_keeps_unknown_recovery_identity(
     recovered.close()
 
 
+def test_unfinished_sending_blocks_new_send_until_recovery_and_local_reconciliation(
+    tmp_path,
+):
+    service, sender = make_service(tmp_path)
+    first = service.prepare(
+        EmailDraft(to=["first@example.test"], subject="First", body="Accepted by SMTP")
+    )
+    service.approve_local(first.operation_id, first.digest)
+    service._journal._db.execute(
+        "CREATE TRIGGER reject_sent_state BEFORE UPDATE OF state ON send_operations "
+        "WHEN NEW.state = 'smtp_accepted' BEGIN SELECT RAISE(FAIL, 'synthetic sqlite failure'); END"
+    )
+
+    with pytest.raises(OutboxError, match="journal completion failed"):
+        service.send(first.operation_id)
+
+    second = service.prepare(
+        EmailDraft(to=["second@example.test"], subject="Second", body="Must stay blocked")
+    )
+    service.approve_local(second.operation_id, second.digest)
+    with pytest.raises(OutboxError, match="unresolved SMTP"):
+        service.send(second.operation_id)
+    assert sender.calls == 1
+    assert service._journal.get(first.operation_id).state is OperationState.SENDING
+
+    service._journal.close()
+    recovered = OutboxJournal(tmp_path / "outbox.sqlite3")
+    assert recovered.get(first.operation_id).state is OperationState.UNKNOWN
+    restarted = OutboxService(recovered, sender)
+    third = restarted.prepare(
+        EmailDraft(to=["third@example.test"], subject="Third", body="Still blocked")
+    )
+    restarted.approve_local(third.operation_id, third.digest)
+    with pytest.raises(OutboxError, match="unresolved SMTP"):
+        restarted.send(third.operation_id)
+    assert sender.calls == 1
+    assert restarted._journal.has_unresolved_smtp_outcome()
+    restarted.reconcile_unknown(first.operation_id, outcome="not_found")
+    assert restarted._journal.has_unresolved_smtp_outcome() is False
+
+
 def test_concurrent_send_claims_operation_once(tmp_path):
     entered = Event()
     release = Event()
@@ -652,10 +723,10 @@ def test_concurrent_send_claims_operation_once(tmp_path):
         second = pool.submit(service.send, preview.operation_id)
         release.set()
         result = first.result(timeout=2)
-        with pytest.raises(OutboxError):
-            second.result(timeout=2)
+        repeated = second.result(timeout=2)
 
     assert result.state == OperationState.SENT
+    assert repeated.state == OperationState.SENT
     assert sender.calls == 1
 
 

@@ -5,6 +5,7 @@ import base64
 import binascii
 import hmac
 import os
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +24,7 @@ from easy_mail.models import (
 )
 from easy_mail.outbox import OutboxService
 from easy_mail.smtp import SmtpAdapter
-from easy_mail.storage import OutboxJournal
+from easy_mail.storage import OperationState, OutboxJournal
 from easy_mail.yandex_mcp import DEFAULT_YANDEX_MCP_URL, RemoteYandexMailClient, YandexMailAdapter
 
 MAX_REMOTE_ATTACHMENT = 20 * 1024 * 1024
@@ -37,24 +38,77 @@ def default_data_dir() -> Path:
     return Path.home() / ".local" / "share" / "easy-mail"
 
 
+class _SyntheticSecretStore:
+    def __init__(self) -> None:
+        self._values: dict[str, str] = {}
+
+    def get(self, name: str) -> str | None:
+        return self._values.get(name)
+
+    def set(self, name: str, value: str) -> None:
+        self._values[name] = value
+
+    def delete(self, name: str) -> None:
+        self._values.pop(name, None)
+
+
+class _SyntheticSmtpSender:
+    def send(self, _draft: EmailDraft) -> str:
+        raise PermissionError("synthetic mode forbids SMTP")
+
+
 class MailGateway:
-    def __init__(self, *, data_dir: Path | None = None, store: SecretStore | None = None) -> None:
-        self.data_dir = data_dir or default_data_dir()
-        self.store = store or WindowsKeyringStore()
-        self.email = os.getenv("YANDEX_EMAIL", "")
+    def __init__(
+        self,
+        *,
+        data_dir: Path | None = None,
+        store: SecretStore | None = None,
+        synthetic_mode: bool = False,
+    ) -> None:
+        self.synthetic_mode = synthetic_mode
+        self._synthetic_directory: tempfile.TemporaryDirectory[str] | None = None
+        if synthetic_mode:
+            if data_dir is not None:
+                raise ValueError("synthetic mode does not accept an external data directory")
+            if store is not None:
+                raise ValueError("synthetic mode does not accept an external credential store")
+            self._synthetic_directory = tempfile.TemporaryDirectory(prefix="easy-mail-synthetic-")
+            self.data_dir = Path(self._synthetic_directory.name)
+            self.store: SecretStore = _SyntheticSecretStore()
+            self.email = "synthetic-sender@example.test"
+        else:
+            self.data_dir = data_dir or default_data_dir()
+            self.store = store or WindowsKeyringStore()
+            self.email = os.getenv("YANDEX_EMAIL", "")
         self.mcp_token = OAuthTokenProvider("yandex_mcp", self.store)
         self.smtp_token = OAuthTokenProvider("yandex_smtp", self.store)
-        self.smtp = SmtpAdapter(
-            self.email, self.smtp_token, on_auth_failure=self.smtp_token.invalidate
-        )
+        self.smtp: SmtpAdapter | _SyntheticSmtpSender
+        if synthetic_mode:
+            self.smtp = _SyntheticSmtpSender()
+        else:
+            self.smtp = SmtpAdapter(
+                self.email, self.smtp_token, on_auth_failure=self.smtp_token.invalidate
+            )
         self.outbox = OutboxService(OutboxJournal(self.data_dir / "outbox.sqlite3"), self.smtp)
-        self.mcp_url = os.getenv("YANDEX_MCP_URL", DEFAULT_YANDEX_MCP_URL)
+        self.mcp_url = (
+            DEFAULT_YANDEX_MCP_URL
+            if synthetic_mode
+            else os.getenv("YANDEX_MCP_URL", DEFAULT_YANDEX_MCP_URL)
+        )
 
     @property
     def send_enabled(self) -> bool:
-        return self.store.get("send_enabled") == "true"
+        return not self.synthetic_mode and self.store.get("send_enabled") == "true"
+
+    def close(self) -> None:
+        self.outbox._journal.close()
+        if self._synthetic_directory is not None:
+            self._synthetic_directory.cleanup()
+            self._synthetic_directory = None
 
     def yandex(self) -> YandexMailAdapter:
+        if self.synthetic_mode:
+            raise RuntimeError("mail access is disabled in synthetic mode")
         if not self.email:
             raise RuntimeError("YANDEX_EMAIL is not configured")
         return YandexMailAdapter(RemoteYandexMailClient(self.mcp_token, url=self.mcp_url))
@@ -75,13 +129,16 @@ class MailGateway:
                 "smtp_token_configured": smtp_ready,
                 "authorization_check": "not_performed",
                 "send_enabled": self.send_enabled,
-                "smtp_tls": True,
+                "smtp_tls": None if self.synthetic_mode else True,
                 "data_dir": str(self.data_dir),
+                "synthetic_mode": self.synthetic_mode,
             }
 
         @server.tool(annotations=read_only)
         async def list_mail_capabilities() -> dict[str, Any]:
             """Discover the currently available official Yandex Mail MCP tools."""
+            if self.synthetic_mode:
+                return {"authorized": False, "tools": [], "synthetic_mode": True}
             if not self.store.get("yandex_mcp_access_token"):
                 return {"authorized": False, "tools": []}
             tools = await self.yandex().list_tool_details()
@@ -204,10 +261,17 @@ class MailGateway:
         @server.tool(annotations=sensitive)
         async def mail_request_send(operation_id: str, expected_revision: int) -> dict[str, Any]:
             """Request a single send of a locally approved exact operation."""
+            operation_id = _validate_identifier(operation_id)
             if not self.send_enabled:
+                current = self.outbox.status(operation_id)
+                if current.state not in {
+                    OperationState.PREPARED,
+                    OperationState.CONFIRMED,
+                }:
+                    return current.model_dump()
                 raise PermissionError("outbound sending is disabled; enable it with the local CLI")
             result = await asyncio.to_thread(
-                self.outbox.send, _validate_identifier(operation_id), expected_revision
+                self.outbox.send, operation_id, expected_revision
             )
             return result.model_dump()
 

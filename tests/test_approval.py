@@ -156,5 +156,5 @@ def test_unknown_reconciliation_is_cli_only_and_does_not_reopen_operation(approv
 
     assert reconciled is True
     assert outbox.status(preview.operation_id).state == OperationState.UNKNOWN
-    assert outbox._journal.has_unresolved_unknown() is False
+    assert outbox._journal.has_unresolved_smtp_outcome() is False
     assert any("cannot be resent" in line for line in output)

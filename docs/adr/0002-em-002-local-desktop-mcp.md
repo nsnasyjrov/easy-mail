@@ -32,8 +32,9 @@ EM-002-A does not depend on EM-002-B. If the current account cannot install or i
 - Mutations are immutable, revision-checked and idempotent. The journal stores operation identity and audit metadata only; message body and attachment bytes remain bounded volatile memory.
 - Startup maps payload-less `prepared`/`confirmed` to terminal `payload_lost` and interrupted `sending` to `unknown`. A global send barrier remains until the owner reconciles unknown by Message-ID through the local CLI.
 - The local CLI displays the whole draft and can export exact attachment bytes for user inspection. Only it can approve or reconcile; MCP cannot enable sending.
-- Synthetic verification: 93 tests, Ruff and strict MyPy passed on Windows using `scripts/check.py`; GitHub Actions [48647444446](https://github.com/nsnasyjrov/easy-mail/actions/runs/48647444446) passed all five jobs. No live SMTP AUTH or message was attempted.
-- A local ChatGPT Desktop marketplace package is prepared at `.agents/plugins/easy-mail-local-spike`. It has not been installed or invoked in the Desktop UI; the acceptance criterion remains open.
+- The Desktop spike forces `--synthetic-mode`: fresh temporary SQLite, in-memory credential store, no Yandex calls, and an SMTP sender that always rejects, independent of `send_enabled`. It reports `synthetic_mode: true`.
+- Synthetic verification: 107 tests, Ruff and strict MyPy passed on Windows using `scripts/check.py`. The copied-package Windows test starts the launcher from a cache-like location, verifies diagnostic state and confirms temporary data cleanup. No live SMTP AUTH or message was attempted.
+- The local ChatGPT Desktop marketplace package at `.agents/plugins/easy-mail-local-spike` has not been installed or invoked in the Desktop UI; that acceptance criterion remains open.
 
 ## Consequences
 

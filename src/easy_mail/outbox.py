@@ -414,14 +414,12 @@ class OutboxService:
             draft = self._drafts.get(operation_id)
             if draft is None:
                 entry = self._journal.get(operation_id)
-                if entry.state in (OperationState.SENT, OperationState.SENDING):
-                    raise OutboxError("operation was already used; send is single-use")
-                if entry.state is OperationState.UNKNOWN:
-                    raise OutboxError("SMTP result is unknown; automatic retry is forbidden")
-                if entry.state is OperationState.PAYLOAD_LOST:
-                    raise OutboxError("prepared email payload was lost after restart")
-                raise OutboxError("prepared email is unavailable; prepare it again")
+                if entry.state in {OperationState.PREPARED, OperationState.CONFIRMED}:
+                    raise OutboxError("prepared email payload is unavailable; prepare it again")
+                return self.status(operation_id)
             current = self._journal.get(operation_id)
+            if current.state not in {OperationState.PREPARED, OperationState.CONFIRMED}:
+                return self.status(operation_id)
             if expected_revision is not None and current.revision != expected_revision:
                 raise OutboxError("stale operation revision; send was rejected")
             if draft_digest(draft, self._senders.get(operation_id))[0] != current.digest:

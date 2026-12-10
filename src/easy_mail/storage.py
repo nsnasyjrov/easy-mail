@@ -291,9 +291,9 @@ class OutboxJournal:
     def claim_send(self, operation_id: str) -> JournalEntry:
         expired = False
         with self._lock, self._db:
-            if self._has_unresolved_unknown_locked():
+            if self._has_unresolved_smtp_outcome_locked():
                 raise OutboxError(
-                    "an unresolved unknown SMTP result blocks sending; reconcile it locally first"
+                    "an unresolved SMTP outcome blocks sending; reconcile it locally first"
                 )
             entry = self.get(operation_id)
             if entry.state is not OperationState.CONFIRMED:
@@ -320,18 +320,18 @@ class OutboxJournal:
             raise OutboxError("confirmation has expired")
         return self.get(operation_id)
 
-    def has_unresolved_unknown(self) -> bool:
+    def has_unresolved_smtp_outcome(self) -> bool:
         with self._lock:
-            return self._has_unresolved_unknown_locked()
+            return self._has_unresolved_smtp_outcome_locked()
 
-    def _has_unresolved_unknown_locked(self) -> bool:
+    def _has_unresolved_smtp_outcome_locked(self) -> bool:
         row = self._db.execute(
             """SELECT 1 FROM send_operations AS operations
                LEFT JOIN unknown_reconciliations AS reconciliations
                  ON reconciliations.operation_id = operations.operation_id
-               WHERE operations.state = ? AND reconciliations.operation_id IS NULL
+               WHERE operations.state IN (?, ?) AND reconciliations.operation_id IS NULL
                LIMIT 1""",
-            (OperationState.UNKNOWN,),
+            (OperationState.UNKNOWN, OperationState.SENDING),
         ).fetchone()
         return row is not None
 

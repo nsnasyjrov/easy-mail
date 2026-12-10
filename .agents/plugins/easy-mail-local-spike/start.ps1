@@ -1,7 +1,19 @@
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
-$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
+$repoRootSetting = $env:EASY_MAIL_REPO_ROOT
+if ([string]::IsNullOrWhiteSpace($repoRootSetting)) {
+    [Console]::Error.WriteLine('EASY_MAIL_REPO_ROOT is not configured for this local spike.')
+    exit 1
+}
+
+$expandedRepoRoot = [Environment]::ExpandEnvironmentVariables($repoRootSetting)
+if (-not (Test-Path -LiteralPath (Join-Path $expandedRepoRoot 'pyproject.toml') -PathType Leaf)) {
+    [Console]::Error.WriteLine('The configured Easy Mail repository root was not found.')
+    exit 1
+}
+
+$repoRoot = (Resolve-Path -LiteralPath $expandedRepoRoot).Path
 $serverExe = Join-Path $repoRoot '.venv\Scripts\easy-mail.exe'
 
 if (-not (Test-Path -LiteralPath $serverExe -PathType Leaf)) {
@@ -10,5 +22,5 @@ if (-not (Test-Path -LiteralPath $serverExe -PathType Leaf)) {
 }
 
 Set-Location -LiteralPath $repoRoot
-& $serverExe serve --transport stdio
+& $serverExe serve --transport stdio --synthetic-mode
 exit $LASTEXITCODE

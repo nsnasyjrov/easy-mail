@@ -4,6 +4,9 @@
     "easy-mail-local": {
       "type": "stdio",
       "command": "powershell.exe",
+      "env": {
+        "EASY_MAIL_REPO_ROOT": "%USERPROFILE%\\Documents\\ChatGPT\\Easy Mail CS"
+      },
       "args": [
         "-NoLogo",
         "-NoProfile",
