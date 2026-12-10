@@ -21,7 +21,7 @@
 | 14 | Cancellation and terminal status | `prepared`/`confirmed` may be cancelled before claim. `sending` and terminal states cannot be cancelled or regressed. External positive outcome is `smtp_accepted`, never `delivered`. | **Passed synthetically** |
 | 15 | Attachment limits and integrity | Base64 encoded size is bounded before decoding; local size/SHA-256 are calculated; invalid MIME/name and per-file/aggregate excess are rejected. | **Passed synthetically** |
 | 16 | Durable send journal | Message-ID/state are persisted before SMTP DATA. Post-acceptance SQLite failure and ambiguous DATA outcomes become terminal `unknown`. History is bounded and metadata-only. | **Passed synthetically** |
-| 17 | Windows regression and CI | `scripts/check.py` passed locally on Windows: 107 pytest tests, Ruff and strict MyPy. | **Local passed; CI pending R2 commit** |
+| 17 | Windows regression and CI | `scripts/check.py` passed locally on Windows: 107 pytest tests, Ruff and strict MyPy. GitHub Actions [48653818231](https://github.com/nsnasyjrov/easy-mail/actions/runs/48653818231) passed all five jobs on `6542604754575d78aecc0e8ffa20efb0ba16796d`. | **Passed** |
 | 18 | No production activity | No real messages, live SMTP AUTH, Site changes, Tunnel, corporate attachment, paid service or Easy Finance change. | **Confirmed for this iteration** |
 | 19 | Repeated send status | Repeating `mail_request_send` for `sending` or any terminal state returns structured current status without invoking SMTP, including when local send is currently disabled. Terminal-state matrix is covered. | **Passed synthetically** |
 
