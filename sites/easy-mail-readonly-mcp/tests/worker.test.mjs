@@ -247,7 +247,7 @@ test("attachment URLs are fetched without OAuth and returned as a bounded resour
   const fake = fakeYandexFetch(({ url, init, request }) => {
     if (url.startsWith("https://webattach.mail.yandex.net/")) {
       assert.equal(init.headers.Authorization, undefined);
-      assert.equal(init.redirect, "error");
+      assert.equal(init.redirect, "manual");
       return new Response(bytes, {
         status: 200,
         headers: { "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" },
@@ -286,6 +286,7 @@ test("unsafe attachment hosts and redirects are rejected without OAuth forwardin
   try {
     const result = await callTool("get_attachment", { message_id: "m", attachment_id: "hid-redirect" });
     assert.equal(result.body.result.isError, true);
+    assert.match(result.body.result.content[0].text, /upstream_http_error \(302\)/);
     assert.equal(fake.calls.some((call) => call.url.startsWith("https://evil.example/")), false);
   } finally { fake.restore(); }
 });
@@ -352,4 +353,105 @@ test("provider failures never expose response bodies or tokens", async () => {
   } finally {
     fake.restore();
   }
+});
+
+test("provider transport matches the Python MCP SDK headers and session handshake", async () => {
+  const observed = [];
+  const fake = fakeYandexFetch(({ init, request }) => {
+    observed.push({ headers: new Headers(init.headers), request });
+    assert.equal(init.redirect, "manual");
+    const accept = new Headers(init.headers).get("accept");
+    assert.match(accept, /application\/json/);
+    assert.match(accept, /text\/event-stream/);
+    if (request.method === "initialize") {
+      assert.equal(request.params.protocolVersion, "2025-11-25");
+      return new Response(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { protocolVersion: "2025-11-25", capabilities: {}, serverInfo: { name: "synthetic", version: "1" } } })}\n\n`, {
+        headers: { "content-type": "text/event-stream", "Mcp-Session-Id": "synthetic-session-secret" },
+      });
+    }
+    if (request.method === "notifications/initialized") return new Response(null, { status: 202 });
+    return new Response(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { structuredContent: { items: [] } } })}\n\n`, {
+      headers: { "content-type": "text/event-stream", "Mcp-Session-Id": "synthetic-session-secret" },
+    });
+  });
+  try {
+    const result = await callTool("search_messages", { subject: "synthetic" });
+    assert.equal(result.body.result.structuredContent.items.length, 0);
+    assert.deepEqual(observed.map(({ request }) => request.method), ["initialize", "notifications/initialized", "tools/call"]);
+    assert.equal(observed[0].headers.get("MCP-Protocol-Version"), null);
+    assert.equal(observed[0].headers.get("Mcp-Session-Id"), null);
+    assert.equal(observed[1].request.id, undefined);
+    assert.equal(observed[1].headers.get("Mcp-Session-Id"), "synthetic-session-secret");
+    assert.equal(observed[1].headers.get("MCP-Protocol-Version"), "2025-11-25");
+    assert.equal(observed[2].headers.get("Mcp-Session-Id"), "synthetic-session-secret");
+    assert.equal(observed[2].headers.get("MCP-Protocol-Version"), "2025-11-25");
+  } finally { fake.restore(); }
+});
+
+test("get_auth_status reports safe transport categories without response bodies or credentials", async () => {
+  const secret = "synthetic-secret-never-return";
+  const cases = [
+    { name: "network_error", networkCode: "ECONNRESET", handler: () => { const error = new TypeError(secret); error.cause = { code: "ECONNRESET", message: secret }; throw error; } },
+    { name: "timeout", handler: () => { throw new DOMException(secret, "AbortError"); } },
+    { name: "upstream_http_error", status: 401, handler: () => new Response(secret, { status: 401 }) },
+    { name: "upstream_http_error", status: 302, handler: () => new Response(null, { status: 302, headers: { location: "https://redirect.invalid/" } }) },
+    { name: "unsupported_content_type", handler: () => new Response(secret, { headers: { "content-type": "text/plain" } }) },
+    { name: "initialize_failed", handler: ({ request }) => jsonResponse({ jsonrpc: "2.0", id: request.id, error: { code: -1, message: secret } }) },
+    { name: "protocol_error", handler: () => jsonResponse({ jsonrpc: "2.0", id: "wrong", result: {} }) },
+  ];
+  for (const expected of cases) {
+    const fake = fakeYandexFetch((context) => expected.handler(context));
+    try {
+      const result = await callTool("get_auth_status", {}, { YANDEX_MCP_TOKEN: secret });
+      const status = result.body.result.structuredContent;
+      assert.equal(status.diagnostic.category, expected.name);
+      assert.equal(status.diagnostic.stage, expected.stage ?? "initialize");
+      if (expected.networkCode) assert.equal(status.diagnostic.network_code, expected.networkCode);
+      if (expected.status) assert.equal(status.diagnostic.http_status, expected.status);
+      assert.equal(JSON.stringify(result.body).includes(secret), false);
+      assert.equal(JSON.stringify(result.body).includes("synthetic-session"), false);
+    } finally { fake.restore(); }
+  }
+});
+
+test("invalid token format is diagnosed locally without contacting the provider", async () => {
+  const fake = fakeYandexFetch(() => { throw new Error("must not make a request"); });
+  try {
+    const result = await callTool("get_auth_status", {}, { YANDEX_MCP_TOKEN: "OAuth synthetic-token" });
+    assert.deepEqual(result.body.result.structuredContent, {
+      configured: true,
+      authenticated: false,
+      reason: "invalid_token_format",
+      diagnostic: { category: "invalid_token_format", stage: "token_validation" },
+    });
+    assert.equal(fake.calls.length, 0);
+  } finally { fake.restore(); }
+});
+
+test("session failures and provider tool errors have safe categories", async () => {
+  const sessionFailure = fakeYandexFetch(({ init, request }) => {
+    if (request.method === "initialize") return new Response(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { protocolVersion: "2025-11-25", capabilities: {}, serverInfo: {} } }), {
+      headers: { "content-type": "application/json", "Mcp-Session-Id": "synthetic-session-secret" },
+    });
+    if (request.method === "notifications/initialized") return new Response(null, { status: 202 });
+    assert.equal(new Headers(init.headers).get("Mcp-Session-Id"), "synthetic-session-secret");
+    return new Response("synthetic response body", { status: 404 });
+  });
+  try {
+    const result = await callTool("get_auth_status", {});
+    assert.deepEqual(result.body.result.structuredContent.diagnostic, { category: "session_error", stage: "tool_call", http_status: 404 });
+    assert.equal(JSON.stringify(result.body).includes("synthetic-session-secret"), false);
+    assert.equal(JSON.stringify(result.body).includes("synthetic response body"), false);
+  } finally { sessionFailure.restore(); }
+
+  const toolFailure = fakeYandexFetch(({ request }) => {
+    if (request.method === "initialize") return rpcResult(request, { protocolVersion: "2025-11-25", capabilities: {}, serverInfo: {} });
+    if (request.method === "notifications/initialized") return new Response(null, { status: 202 });
+    return rpcResult(request, { isError: true, content: [{ type: "text", text: "private upstream details" }] });
+  });
+  try {
+    const result = await callTool("get_auth_status", {});
+    assert.deepEqual(result.body.result.structuredContent.diagnostic, { category: "provider_tool_error", stage: "tool_call" });
+    assert.equal(JSON.stringify(result.body).includes("private upstream details"), false);
+  } finally { toolFailure.restore(); }
 });

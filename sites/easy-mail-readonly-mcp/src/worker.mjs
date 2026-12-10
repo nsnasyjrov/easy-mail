@@ -228,7 +228,51 @@ function extractItems(result) {
   return [];
 }
 
-function sanitizeProviderError() { return "Yandex Mail MCP request failed"; }
+const SUPPORTED_UPSTREAM_PROTOCOLS = new Set(["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"]);
+
+class ProviderTransportError extends Error {
+  constructor(category, httpStatus, stage, networkCode) {
+    super(category);
+    this.name = "ProviderTransportError";
+    this.category = category;
+    if (httpStatus !== undefined) this.httpStatus = httpStatus;
+    this.stage = stage;
+    this.networkCode = networkCode;
+  }
+}
+
+function safeDiagnostic(error) {
+  const category = error instanceof ProviderTransportError ? error.category : "protocol_error";
+  return {
+    category,
+    ...(error instanceof ProviderTransportError && error.stage ? { stage: error.stage } : {}),
+    ...(error instanceof ProviderTransportError && error.networkCode ? { network_code: error.networkCode } : {}),
+    ...(error instanceof ProviderTransportError && error.httpStatus !== undefined
+      ? { http_status: error.httpStatus }
+      : {}),
+  };
+}
+
+function parseSseResponse(text, expectedId, stage) {
+  for (const block of text.split(/\r?\n\r?\n/)) {
+    let event = "message";
+    const data = [];
+    for (const line of block.split(/\r?\n/)) {
+      if (!line || line.startsWith(":")) continue;
+      const separator = line.indexOf(":");
+      const field = separator < 0 ? line : line.slice(0, separator);
+      const value = separator < 0 ? "" : line.slice(separator + 1).replace(/^ /, "");
+      if (field === "event") event = value;
+      if (field === "data") data.push(value);
+    }
+    if (event !== "message" || data.length === 0) continue;
+    let message;
+    try { message = JSON.parse(data.join("\n")); }
+    catch { throw new ProviderTransportError("protocol_error", undefined, stage); }
+    if (message?.jsonrpc === "2.0" && message.id === expectedId) return message;
+  }
+  throw new ProviderTransportError("protocol_error", undefined, stage);
+}
 
 function createTransport(fetchImpl) {
   let requestId = 0;
@@ -236,29 +280,76 @@ function createTransport(fetchImpl) {
     requestId += 1;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+    let sessionId;
+    let protocolVersion;
+    const request = async (payload, stage) => {
+      const headers = {
+        authorization: `OAuth ${token}`,
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+      };
+      if (sessionId) headers["Mcp-Session-Id"] = sessionId;
+      if (protocolVersion) headers["MCP-Protocol-Version"] = protocolVersion;
+      let response;
+      try {
+        // Manual mode never forwards OAuth across a redirect and works on older Site compatibility dates.
+        response = await fetchImpl(YANDEX_ENDPOINT, {
+          method: "POST",
+          redirect: "manual",
+          signal: controller.signal,
+          headers,
+          body: JSON.stringify(payload),
+        });
+      } catch (error) {
+        if (error?.name === "AbortError") throw new ProviderTransportError("timeout", undefined, stage);
+        const code = error?.cause?.code ?? error?.code;
+        const safeNetworkCodes = new Set(["ECONNREFUSED", "ECONNRESET", "ENOTFOUND", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "CERT_HAS_EXPIRED", "ERR_TLS_CERT_ALTNAME_INVALID"]);
+        throw new ProviderTransportError("network_error", undefined, stage, safeNetworkCodes.has(code) ? code : undefined);
+      }
+      if (response.status < 200 || response.status >= 300) {
+        if (sessionId && (response.status === 400 || response.status === 404 || response.status === 410)) {
+          throw new ProviderTransportError("session_error", response.status, stage);
+        }
+        throw new ProviderTransportError("upstream_http_error", response.status, stage);
+      }
+      if (stage === "notification") return null;
+      const contentType = response.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase();
+      if (contentType !== "application/json" && contentType !== "text/event-stream") {
+        throw new ProviderTransportError("unsupported_content_type", undefined, stage);
+      }
+      let bytes;
+      try { bytes = await readResponseBytes(response, MAX_PROVIDER_BYTES); }
+      catch { throw new ProviderTransportError("protocol_error", undefined, stage); }
+      let message;
+      try {
+        const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+        if (contentType === "text/event-stream") message = parseSseResponse(text, payload.id, stage);
+        else message = JSON.parse(text);
+      } catch (error) {
+        if (error instanceof ProviderTransportError) throw error;
+        throw new ProviderTransportError("protocol_error", undefined, stage);
+      }
+      if (!message || message.jsonrpc !== "2.0" || message.id !== payload.id) {
+        throw new ProviderTransportError("protocol_error", undefined, stage);
+      }
+      if (message.error) {
+        throw new ProviderTransportError(stage === "initialize" ? "initialize_failed" : "provider_tool_error", undefined, stage);
+      }
+      if (!message.result || typeof message.result !== "object") throw new ProviderTransportError("protocol_error", undefined, stage);
+      return { result: message.result, response };
+    };
     try {
-      const request = async (payload) => fetchImpl(YANDEX_ENDPOINT, {
-        method: "POST",
-        redirect: "error",
-        signal: controller.signal,
-        headers: { authorization: `OAuth ${token}`, "content-type": "application/json", accept: "application/json" },
-        body: JSON.stringify(payload),
-      });
       const initializeId = requestId++;
-      const initialize = await request({ jsonrpc: "2.0", id: initializeId, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "easy-mail-readonly-site", version: "0.1.0" } } });
-      const initBytes = await readResponseBytes(initialize, MAX_PROVIDER_BYTES);
-      if (!initialize.headers.get("content-type")?.includes("application/json")) throw new Error("upstream failure");
-      const initBody = JSON.parse(new TextDecoder().decode(initBytes));
-      if (!initialize.ok || initBody.jsonrpc !== "2.0" || initBody.id !== initializeId || initBody.error || !initBody.result?.protocolVersion) throw new Error("upstream failure");
-      await request({ jsonrpc: "2.0", method: "notifications/initialized", params: {} });
+      const initialized = await request({ jsonrpc: "2.0", id: initializeId, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "easy-mail-readonly-site", version: "0.1.0" } } }, "initialize");
+      const negotiated = initialized.result.protocolVersion;
+      if (!SUPPORTED_UPSTREAM_PROTOCOLS.has(negotiated)) throw new ProviderTransportError("initialize_failed", undefined, "initialize");
+      protocolVersion = negotiated;
+      sessionId = initialized.response.headers.get("Mcp-Session-Id") || undefined;
+      const notificationResult = await request({ jsonrpc: "2.0", method: "notifications/initialized", params: {} }, "notification");
+      if (notificationResult !== null) throw new ProviderTransportError("session_error", undefined, "initialized_notification");
       const callId = requestId++;
-      const response = await request({ jsonrpc: "2.0", id: callId, method, params });
-      if (response.status < 200 || response.status >= 300) throw new Error("upstream failure");
-      if (!response.headers.get("content-type")?.includes("application/json")) throw new Error("upstream failure");
-      const bytes = await readResponseBytes(response, MAX_PROVIDER_BYTES);
-      const envelope = JSON.parse(new TextDecoder().decode(bytes));
-      if (envelope.jsonrpc !== "2.0" || envelope.id !== callId || envelope.error || !envelope.result) throw new Error("upstream failure");
-      return envelope.result;
+      const called = await request({ jsonrpc: "2.0", id: callId, method, params }, "tool_call");
+      return called.result;
     } finally { clearTimeout(timer); }
   }
   return { rpc };
@@ -268,7 +359,7 @@ function createWorker(fetchImpl = (...args) => globalThis.fetch(...args)) {
   const transport = createTransport(fetchImpl);
   async function callProvider(token, tool, args) {
     const result = await transport.rpc(token, "tools/call", { name: tool, arguments: args });
-    if (result.isError) throw new Error("upstream failure");
+    if (result.isError) throw new ProviderTransportError("provider_tool_error", undefined, "tool_call");
     return result;
   }
   async function listFolders(token) {
@@ -301,9 +392,14 @@ function createWorker(fetchImpl = (...args) => globalThis.fetch(...args)) {
       if (name === "get_auth_status") return contentResult(id, { configured: false, authenticated: false, reason: "not_configured" });
       return toolError(id, "Yandex Mail access is not configured");
     }
+    const invalidTokenFormat = token.length > 8192 || !/^[A-Za-z0-9._~+/-]+=*$/.test(token);
+    if (invalidTokenFormat) {
+      if (name === "get_auth_status") return contentResult(id, { configured: true, authenticated: false, reason: "invalid_token_format", diagnostic: { category: "invalid_token_format", stage: "token_validation" } });
+      return toolError(id, "Yandex Mail OAuth token has invalid format");
+    }
     if (name === "get_auth_status") {
       try { await callProvider(token, "mail.list_folders", {}); return contentResult(id, { configured: true, authenticated: true }); }
-      catch { return contentResult(id, { configured: true, authenticated: false, reason: "provider_rejected_or_unavailable" }); }
+      catch (error) { return contentResult(id, { configured: true, authenticated: false, reason: safeDiagnostic(error).category, diagnostic: safeDiagnostic(error) }); }
     }
     try {
       if (name === "list_folders") {
@@ -349,7 +445,11 @@ function createWorker(fetchImpl = (...args) => globalThis.fetch(...args)) {
         let response;
         let bytes;
         try {
-          response = await fetchImpl(link, { method: "GET", redirect: "error", signal: controller.signal, headers: { accept: "application/octet-stream" } });
+          // Reject redirects explicitly; do not rely on newer Workers redirect:error support.
+          response = await fetchImpl(link, { method: "GET", redirect: "manual", signal: controller.signal, headers: { accept: "application/octet-stream" } });
+          if (response.status < 200 || response.status >= 300) {
+            throw new ProviderTransportError("upstream_http_error", response.status, "attachment_download");
+          }
           bytes = await readResponseBytes(response, MAX_ATTACHMENT_BYTES);
         } finally { clearTimeout(timer); }
         const mimeType = attachment.content_type || response.headers.get("content-type") || "application/octet-stream";
@@ -360,7 +460,10 @@ function createWorker(fetchImpl = (...args) => globalThis.fetch(...args)) {
         const resource = { type: "resource", resource: { uri: `urn:easy-mail:attachment:${crypto.randomUUID()}`, mimeType, blob: btoa(binary) } };
         return rpcResponse(id, { content: [resource], structuredContent: { message_id: args.message_id, attachment_id: args.attachment_id, filename: attachment.file_name ?? "attachment", size_bytes: bytes.byteLength, mime_type: mimeType, sha256, untrusted_content: true } });
       }
-    } catch { return toolError(id, sanitizeProviderError()); }
+    } catch (error) {
+      const diagnostic = safeDiagnostic(error);
+      return toolError(id, `Yandex Mail MCP request failed: ${diagnostic.category}${diagnostic.http_status ? ` (${diagnostic.http_status})` : ""}`);
+    }
     return toolError(id, "Unknown tool");
   }
 

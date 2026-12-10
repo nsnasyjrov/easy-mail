@@ -69,4 +69,4 @@ Open the owner Site through [chatgpt.com/sites](https://chatgpt.com/sites), then
 python scripts/check.py
 ```
 
-CI runs synthetic pytest, Ruff and MyPy on Ubuntu with Python 3.12 and 3.13 and on Windows with Python 3.13. It does not use real credentials or send mail. Local live Yandex search, read, metadata and bounded attachment retrieval were checked against a synthetic test message; full schemas and anonymized response shapes are recorded under `docs/research/`. The earlier ChatGPT `health_check` call was successful; live mailbox calls through the new Site are pending. SMTP authorization remains unverified.
+CI runs synthetic pytest, Ruff and MyPy on Ubuntu with Python 3.12 and 3.13 and on Windows with Python 3.13. It does not use real credentials or send mail. Local and Site live Yandex search, read, metadata and bounded attachment retrieval were checked against a synthetic test message; the attachment SHA-256 matched the expected original. Full schemas and anonymized response shapes are recorded under `docs/research/`. Direct Inbox/Sent page listing and XLSX cell analysis through the Site remain unverified. SMTP authorization remains unverified.
