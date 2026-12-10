@@ -1,6 +1,6 @@
 # Easy Mail
 
-Local-first Yandex Mail integration. EM-000 provides local read/search and guarded SMTP components; EM-001's owner-only Site-backed ChatGPT MCP has passed read-only live acceptance. EM-003 design is proposed on `codex/em-003-tms-intelligence`; implementation awaits design approval. Yandex documents its Mail MCP as a preview. The hosted read-only path does not expose SMTP or mailbox mutations.
+Local-first Yandex Mail integration. EM-000 provides local read/search and guarded SMTP components; EM-001's owner-only Site-backed ChatGPT MCP has passed read-only live acceptance. EM-003 design is approved; the implementation plan is ready for review on `codex/em-003-tms-intelligence`. Yandex documents its Mail MCP as a preview. The hosted read-only path does not expose SMTP or mailbox mutations.
 
 ## Requirements
 

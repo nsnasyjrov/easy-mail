@@ -22,4 +22,4 @@
 
 ## Next
 
-EM-001 is closed. EM-002 remains a specification only; implementation and live SMTP acceptance have not started. EM-003 design is proposed on `codex/em-003-tms-intelligence`; implementation has not started pending design approval. See [EM-003 design](docs/superpowers/specs/2026-12-10-em-003-tms-design.md) and [acceptance matrix](docs/specs/EM-003-acceptance.md).
+EM-001 is closed. EM-002 remains a specification only; implementation and live SMTP acceptance have not started. EM-003 design is approved, and its implementation plan is ready for review on `codex/em-003-tms-intelligence`; no implementation has started. See [EM-003 design](docs/superpowers/specs/2026-12-10-em-003-tms-design.md), [implementation plan](docs/superpowers/plans/2026-12-10-em-003-tms-intelligence.md), and [acceptance matrix](docs/specs/EM-003-acceptance.md).

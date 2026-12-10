@@ -1,6 +1,6 @@
 # EM-003 Acceptance Matrix
 
-**State:** design proposed; implementation has not started. Detailed architecture and contracts are in [EM-003 design](../superpowers/specs/2026-12-10-em-003-tms-design.md).
+**State:** design approved; implementation plan awaits review; implementation has not started. Detailed architecture and contracts are in [EM-003 design](../superpowers/specs/2026-12-10-em-003-tms-design.md) and [implementation plan](../superpowers/plans/2026-12-10-em-003-tms-intelligence.md).
 
 | Workstream | Required evidence | Status / gate |
 |---|---|---|
