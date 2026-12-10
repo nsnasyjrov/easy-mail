@@ -5,9 +5,12 @@ import { buildDailySummaryFromTotals } from "./summary.mjs";
 import { applyLegacySettings, previewLegacySettings } from "./legacy-settings.mjs";
 import { createDateBackup, restoreDateBackup } from "./backup.mjs";
 import { exportConfirmedDate, XLSX_TYPE } from "./export.mjs";
+import { confirmCodeMapping, confirmProjectAlias, resolveCodes } from "./knowledge-base.mjs";
+import { applyHistoricalImport, previewHistoricalImport } from "./historical-import.mjs";
 
 const MAX_BODY_BYTES = 600 * 1024;
 const MAX_WORKSPACE_BODY_BYTES = 16 * 1024;
+const MAX_HISTORY_IMPORT_BODY_BYTES = 2_800_000;
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 const PAGE_HEADERS = {
   "content-type": "text/html; charset=utf-8",
@@ -146,10 +149,13 @@ async function setTimesheetState(db, ownerId, employeeId, body, nextState) {
   const eligibility = nextState === "finalized"
     ? `AND EXISTS (SELECT 1 FROM timesheet_entries WHERE owner_id = ? AND timesheet_id = ? AND state = 'confirmed')
        AND NOT EXISTS (SELECT 1 FROM timesheet_entries WHERE owner_id = ? AND timesheet_id = ? AND state = 'draft')
-       AND NOT EXISTS (SELECT 1 FROM timesheet_entries WHERE owner_id = ? AND timesheet_id = ? AND state IN ('draft','confirmed') AND (trim(task_name) = '' OR trim(work_description) = ''))`
+       AND NOT EXISTS (SELECT 1 FROM timesheet_entries WHERE owner_id = ? AND timesheet_id = ? AND state IN ('draft','confirmed') AND (trim(task_name) = '' OR trim(work_description) = ''))
+       AND NOT EXISTS (SELECT 1 FROM timesheet_entries e LEFT JOIN projects p ON p.owner_id = e.owner_id AND p.project_code = e.project_code
+                       WHERE e.owner_id = ? AND e.timesheet_id = ? AND e.state = 'confirmed'
+                         AND (e.project_code IS NULL OR p.project_code IS NULL))`
     : "";
   const stateArgs = nextState === "finalized"
-    ? [ownerId, body.timesheet_id, ownerId, body.timesheet_id, ownerId, body.timesheet_id]
+    ? [ownerId, body.timesheet_id, ownerId, body.timesheet_id, ownerId, body.timesheet_id, ownerId, body.timesheet_id]
     : [];
   const statement = db.prepare(
     `UPDATE daily_timesheets SET state = ?, version = version + 1, updated_at = ?
@@ -217,6 +223,12 @@ async function createApprovalChallenge(request, env, ownerId) {
     `SELECT * FROM timesheet_entries WHERE owner_id = ? AND timesheet_id = ? AND state = 'draft' AND id IN (${placeholders})`,
   ).bind(ownerId, sheet.id, ...ids).all();
   if (results.length !== ids.length) return errorResponse("version_conflict", 409, "One or more entries changed");
+  const unresolvedProject = await env.DB.prepare(
+    `SELECT e.id FROM timesheet_entries e LEFT JOIN projects p ON p.owner_id = e.owner_id AND p.project_code = e.project_code
+     WHERE e.owner_id = ? AND e.timesheet_id = ? AND e.id IN (${placeholders})
+       AND (e.project_code IS NULL OR p.project_code IS NULL) LIMIT 1`,
+  ).bind(ownerId, sheet.id, ...ids).first();
+  if (unresolvedProject) return errorResponse("project_code_unresolved", 409, "A project code is missing or unknown; correct it in Workspace before approval");
   const rowsById = new Map(results.map((row) => [row.id, row]));
   const selected = [];
   for (let index = 0; index < body.selections.length; index += 1) {
@@ -374,7 +386,7 @@ export async function handleWorkspaceRequest(request, env, ownerId) {
         "x-content-type-options": "nosniff",
       } });
     } catch (error) {
-      if (error instanceof TmsError) return errorResponse(error.code, 400, error.message);
+      if (error instanceof TmsError) return errorResponse(error.code, error.code === "unresolved_required_field" ? 409 : 400, error.message);
       return errorResponse("export_failed", 500);
     }
   }
@@ -407,6 +419,66 @@ export async function handleWorkspaceRequest(request, env, ownerId) {
         .bind(ownerId, taskNumber),
     ]);
     return json({ projects: projects.results ?? [], tasks: tasks.results ?? [], matching_tasks: matchingTasks.results ?? [] });
+  }
+  if (request.method === "GET" && url.pathname === "/api/knowledge-base/resolve") {
+    try {
+      return json(await resolveCodes(env.DB, ownerId, {
+        project_code: url.searchParams.get("project_code"),
+        activity_task_code: url.searchParams.get("activity_task_code"),
+        client_task_code: url.searchParams.get("client_task_code"),
+      }));
+    } catch (error) {
+      if (error instanceof TmsError) return errorResponse(error.code, 400, error.message);
+      return errorResponse("knowledge_base_lookup_failed", 500);
+    }
+  }
+  if (request.method === "POST" && url.pathname === "/api/history-import/preview") {
+    try {
+      assertWorkspacePost(request);
+      const body = await readJson(request, MAX_HISTORY_IMPORT_BODY_BYTES);
+      const result = await previewHistoricalImport(env.DB, ownerId, body?.source_name, body?.archive_base64);
+      return json(result);
+    } catch (error) {
+      if (error instanceof TmsError) return errorResponse(error.code, error.code === "csrf_rejected" ? 403 : error.code === "body_too_large" ? 413 : 400, error.message);
+      return errorResponse("history_import_preview_failed", 500);
+    }
+  }
+  if (request.method === "POST" && url.pathname === "/api/history-import/apply") {
+    try {
+      assertWorkspacePost(request);
+      const body = await readJson(request, MAX_HISTORY_IMPORT_BODY_BYTES);
+      return json(await applyHistoricalImport(env.DB, ownerId, body?.source_name, body?.archive_base64, body?.preview_id, body?.revision_action), 201);
+    } catch (error) {
+      if (error instanceof TmsError) {
+        const conflict = ["history_import_preview_expired", "history_import_revision_changed", "history_import_revision_choice_required", "history_import_preview_used", "history_import_duplicate"].includes(error.code);
+        return errorResponse(error.code, error.code === "csrf_rejected" ? 403 : error.code === "body_too_large" ? 413 : conflict ? 409 : 400, error.message);
+      }
+      return errorResponse("history_import_apply_failed", 500);
+    }
+  }
+  if (request.method === "POST" && url.pathname === "/api/knowledge-base/mapping") {
+    try {
+      assertWorkspacePost(request);
+      const body = await readJson(request);
+      const result = await confirmCodeMapping(env.DB, ownerId, body ?? {});
+      return json(result, 201);
+    } catch (error) {
+      if (error instanceof TmsError) {
+        if (error.code === "mapping_conflict") return json({ error: { code: error.code, message: error.message, details: error.details } }, 409);
+        return errorResponse(error.code, error.code === "csrf_rejected" ? 403 : 400, error.message);
+      }
+      return errorResponse("knowledge_mapping_save_failed", 500);
+    }
+  }
+  if (request.method === "POST" && url.pathname === "/api/knowledge-base/project-alias") {
+    try {
+      assertWorkspacePost(request);
+      const body = await readJson(request);
+      return json(await confirmProjectAlias(env.DB, ownerId, body ?? {}), 201);
+    } catch (error) {
+      if (error instanceof TmsError) return errorResponse(error.code, error.code === "csrf_rejected" ? 403 : 400, error.message);
+      return errorResponse("project_alias_save_failed", 500);
+    }
   }
   if (request.method === "GET" && url.pathname === "/api/history") {
     const service = makeService(request, env);

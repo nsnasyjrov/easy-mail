@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
 import { createTestHarness } from "wrangler";
 import { TmsService } from "../src/service.mjs";
 
 const server = createTestHarness({ workers: [{ configPath: "./wrangler.toml" }] });
 const worker = server.getWorker();
+const localPython = fileURLToPath(new URL("../../../.venv/Scripts/python.exe", import.meta.url));
+const pythonExecutable = process.env.PYTHON || (existsSync(localPython) ? localPython : "python");
 let db;
 
 before(async () => {
@@ -15,7 +20,8 @@ before(async () => {
 
 after(async () => server.close());
 
-async function addEntry(ownerId, taskName, state = "draft") {
+async function addEntry(ownerId, taskName, state = "draft", workDescription = "Синтетическое описание =1+1") {
+  await db.prepare("INSERT INTO projects(owner_id, project_code, project_name, synthetic) VALUES (?, 'DEMO-ALPHA', 'Synthetic Alpha', 1) ON CONFLICT(owner_id, project_code) DO NOTHING").bind(ownerId).run();
   const service = new TmsService(db, { workspaceBaseUrl: "https://tms.example.test" });
   const sheet = await service.ensureTimesheet(ownerId, "SYN-001", "2026-12-10");
   const result = await service.addDraftEntry({
@@ -29,7 +35,7 @@ async function addEntry(ownerId, taskName, state = "draft") {
       activityTaskCode: "GT-SYN-101",
       clientTaskCode: "INC-SYN-901",
       taskName,
-      workDescription: "Синтетическое описание =1+1",
+      workDescription,
       durationHundredths: 175,
     },
   });
@@ -59,7 +65,7 @@ test("date XLSX contains only confirmed entries and text stays a text cell", asy
   assert.match(contents.get("xl/workbook.xml"), /<sheet name="TMS"/);
   assert.match(contents.get("xl/workbook.xml"), /<calcPr calcMode="auto"\/>/);
   assert.match(worksheet, /<c r="C3"[^>]*>.*РЕГИСТРАЦИЯ ВРЕМЕНИ ПО ПРОЕКТУ/);
-  assert.match(worksheet, /<c r="H10" s="2"><f>SUM\(H12:H12\)<\/f><v>0<\/v><\/c>/);
+  assert.match(worksheet, /<c r="H10" s="2"><f>SUM\(H12:H12\)<\/f><v>1\.75<\/v><\/c>/);
   assert.match(worksheet, /<row r="4"[^>]*hidden="1"/);
   assert.match(worksheet, /<row r="6"[^>]*hidden="1"/);
   assert.match(worksheet, /<row r="7"[^>]*hidden="1"/);
@@ -77,6 +83,51 @@ test("date XLSX contains only confirmed entries and text stays a text cell", asy
   assert.match(contents.get("xl/styles.xml"), /FFCCFFCC/);
   assert.ok(response.headers.get("x-timesheet-sha256"));
   assert.match(decodeURIComponent(response.headers.get("content-disposition")), /TMS Synthetic Nick 10\.12\.2026\.xlsx/);
+});
+
+test("date XLSX rejects confirmed entries with unresolved mandatory project codes", async () => {
+  const ownerId = `export-unresolved-${crypto.randomUUID()}`;
+  const service = new TmsService(db, { workspaceBaseUrl: "https://tms.example.test" });
+  const sheet = await service.ensureTimesheet(ownerId, "SYN-001", "2026-12-10");
+  await db.prepare(
+    `INSERT INTO timesheet_entries(id, owner_id, timesheet_id, project_code, task_name, work_description, duration_hundredths, state, version, confirmation_digest, created_at, updated_at)
+     VALUES ('unresolved-export-row', ?, ?, 'MISSING-PROJECT', 'Synthetic', 'Synthetic description', 100, 'confirmed', 1, 'synthetic', 'now', 'now')`,
+  ).bind(ownerId, sheet.id).run();
+  const response = await server.fetch("https://tms.example.test/api/export?date=2026-12-10", { headers: identityHeaders(ownerId) });
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).error.code, "unresolved_required_field");
+});
+
+test("generated XLSX opens in an independent reader with relationships, formula cache, styles and an empty report", async () => {
+  const ownerId = `xlsx-reader-${crypto.randomUUID()}`;
+  await db.prepare("INSERT INTO tms_user_settings(owner_id, nickname, theme, updated_at) VALUES (?, 'Имя/Ник', 'light', 'now')").bind(ownerId).run();
+  await addEntry(ownerId, "Independent reader synthetic", "confirmed");
+  await addEntry(ownerId, "Control character sanitization", "confirmed", "A\u0001B with emoji 😀");
+  const filled = await server.fetch("https://tms.example.test/api/export?date=2026-12-10", { headers: identityHeaders(ownerId) });
+  assert.equal(filled.status, 200);
+  assert.match(decodeURIComponent(filled.headers.get("content-disposition")), /TMS ИмяНик 10\.12\.2026\.xlsx/);
+  const script = `import json,sys\nfrom io import BytesIO\nfrom openpyxl import load_workbook\nb=BytesIO(sys.stdin.buffer.read())\nw=load_workbook(b,data_only=False)\nd=load_workbook(b,data_only=True)\ns=w['TMS']\nprint(json.dumps({'title':w.sheetnames,'formula':s['H10'].value,'cache':d['TMS']['H10'].value,'header':s['C11'].value,'header_style':s['C11'].style_id,'hidden_a':s.column_dimensions['A'].hidden,'hidden_row4':s.row_dimensions[4].hidden,'nick':s['I12'].value,'description':s['E13'].value}))`;
+  const parsed = spawnSync(pythonExecutable, ["-c", script], { input: Buffer.from(await filled.arrayBuffer()), maxBuffer: 2_000_000 });
+  assert.equal(parsed.status, 0, parsed.stderr.toString());
+  const workbook = JSON.parse(parsed.stdout.toString());
+  assert.deepEqual(workbook.title, ["TMS"]);
+  assert.equal(workbook.formula, "=SUM(H12:H13)");
+  assert.equal(workbook.cache, 3.5);
+  assert.equal(workbook.header, "Код проекта");
+  assert.ok(workbook.header_style > 0);
+  assert.equal(workbook.hidden_a, true);
+  assert.equal(workbook.hidden_row4, true);
+  assert.equal(workbook.nick, "Имя/Ник");
+  assert.equal(workbook.description, "AB with emoji 😀");
+
+  const emptyOwner = `xlsx-empty-${crypto.randomUUID()}`;
+  const empty = await server.fetch("https://tms.example.test/api/export?date=2026-12-10", { headers: identityHeaders(emptyOwner) });
+  assert.equal(empty.status, 200);
+  const emptyWorkbook = spawnSync(pythonExecutable, ["-c", script], { input: Buffer.from(await empty.arrayBuffer()), maxBuffer: 2_000_000 });
+  assert.equal(emptyWorkbook.status, 0, emptyWorkbook.stderr.toString());
+  const emptyParsed = JSON.parse(emptyWorkbook.stdout.toString());
+  assert.equal(emptyParsed.formula, "=SUM(H12:H12)");
+  assert.equal(emptyParsed.cache, 0);
 });
 
 function unzipStored(bytes) {

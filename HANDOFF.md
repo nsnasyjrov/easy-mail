@@ -1,13 +1,13 @@
 # Easy Mail — Handoff
 
-## EM-003-R1 active remediation
+## EM-003-R2 active handoff
 
-- Branch: `codex/em-003-tms-intelligence`; remediation code commit `2545a2ca4ac1ceaf8d67692eb6f345a6ea759879`, docs commit `3089a5a48dbbe5a9438e0c2e54c8730544b38074`, based on `8d67bb2dc80dcd7d48d83ed7d18902a8c9c1ede0`. Branch is pushed. GitHub Actions run [48591745844](https://github.com/nsnasyjrov/easy-mail/actions/runs/48591745844) passed all five jobs.
-- Implemented in this worktree: D1 in-batch guards for atomic entry/approval/restore/lifecycle writes; snapshot reads; actual bounded XLSX MCP resource; legacy synthetic TMS 0.5 workbook structure; explicit v1 legacy settings dry-run/import; manual Workspace edits/copy, favorites, date/history, work norm and audited void/finalize/reopen.
-- New evidence after implementation: regression checks include stale entry/aggregate versions, concurrent same-entry updates/idempotency, actual rollback after injected restore SQL failure, XLSX formula/layout/MIME/digest and settings conflict cases. Full checks: EM-003 36/36; root 71 pytest with Ruff/MyPy; npm audit 0; inline script syntax and Wrangler dry-run passed without upload. Actions passed on the same code tree plus documentation update.
-- Remaining local implementation blockers: EM-003-E aliases/relationships/evidence resolver and mapping-correction workflow; bounded historical XLSX/ODS import/dedupe/provenance.
-- External gates: actual Site browser behavior, ChatGPT MCP retrieval of binary resource, remote D1 migration/persistence and cost/billing review. No deployment approval is inferred.
-- Legacy file `TMS 0.5 (2).html` was inspected from the user’s Desktop only. It is not to be added to Git/Site. No corporate workbook/content, Easy Finance, production Mail Site, SMTP or cloud resources were touched.
+- Branch: `codex/em-003-tms-intelligence`, based on published `2b8e1fdb1c66a7164c77a6e83e57920548006a72`. Local changes are not yet committed or published; final CI and SHA remain pending.
+- Implemented in the working tree: exact owner-scoped project/GT/INC resolver, aliases and explicit mapping corrections; favorites/history remain suggestions until confirmed; nullable GT; MCP resolver tool; finalization/export guard for unresolved projects; consistent read snapshots and committed mutation responses; independent openpyxl XLSX verification; bounded XLSX/ODS preview/apply with SHA-256 dedupe, revision decisions, provenance and expiry.
+- Local checks: EM-003 Node/D1 51/51; root 71 pytest with Ruff and MyPy passed; npm audit 0 vulnerabilities; Workspace inline script syntax passed; local Wrangler dry-run bundled without upload; migrations 0001–0006 applied and the documented synthetic seed ran locally. openpyxl verified generated XLSX formula cache, styles, hidden dimensions, nickname and empty-report handling. Synthetic XLSX/ODS import, hash dedupe, revision decisions, stale/expired preview tests passed.
+- Staging readiness is blocked: Sites inventory contains no TMS staging Site. Available Sites controls expose neither billing owner nor D1 free-tier/quota evidence. Hosting/Wrangler templates are prepared with explicit unresolved Site/D1 placeholders. No cloud resource was created or deployed.
+- Next: commit and push this branch; verify GitHub Actions; record resulting SHA and CI result. Do not merge or deploy.
+- Production Mail Site, secrets, Easy Finance, EM-002, SMTP and corporate files remain untouched. No real data was used.
 
 ## Current state
 

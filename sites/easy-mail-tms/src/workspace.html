@@ -76,6 +76,35 @@
       </div>
       <div id="settings-preview-result" aria-live="polite"></div>
     </details>
+    <details>
+      <summary>База знаний кодов</summary>
+      <p class="muted">История и избранное показываются как свидетельства или подсказки. Только явно подтверждённые в этой панели связи участвуют в автоматическом разрешении.</p>
+      <form id="mapping-correction" class="actions">
+        <input id="mapping-project" class="entry-edit" maxlength="100" placeholder="Точный код проекта" aria-label="Точный код проекта" required>
+        <input id="mapping-gt" class="entry-edit" maxlength="100" placeholder="Точный GT (можно пусто)" aria-label="GT">
+        <input id="mapping-inc" class="entry-edit" maxlength="100" placeholder="Точный INC" aria-label="INC">
+        <label><input id="mapping-replace" type="checkbox"> Я проверил конфликты и заменяю существующую связь</label>
+        <button type="submit">Подтвердить связь</button>
+      </form>
+      <form id="project-alias-correction" class="actions">
+        <input id="project-alias" class="entry-edit" maxlength="100" placeholder="Альтернативное название проекта" aria-label="Алиас проекта" required>
+        <input id="alias-project-code" class="entry-edit" maxlength="100" placeholder="Точный код проекта" aria-label="Канонический код проекта" required>
+        <button type="submit">Подтвердить алиас проекта</button>
+      </form>
+      <p id="knowledge-status" class="status" role="status" aria-live="polite"></p>
+    </details>
+    <details>
+      <summary>Исторический импорт XLSX / ODS</summary>
+      <p class="muted">Файл загружается только для разбора кодов, даты и часов. Описание работы не сохраняется. Лимит: 2 МБ, 500 строк. Предварительный просмотр не меняет табель или базу знаний.</p>
+      <div class="actions">
+        <input id="history-file" type="file" accept=".xlsx,.ods,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.oasis.opendocument.spreadsheet">
+        <label id="history-revision-choice" hidden><input type="radio" name="history-revision" value="keep_both" checked> Сохранить обе версии</label>
+        <label id="history-revision-supersede" hidden><input type="radio" name="history-revision" value="supersede_prior"> Заменить текущую версию</label>
+        <button id="history-preview" type="button">Проверить без изменений</button>
+        <button id="history-apply" type="button" hidden>Импортировать наблюдения</button>
+      </div>
+      <div id="history-preview-result" aria-live="polite"></div>
+    </details>
     <p id="selection-summary" class="muted" aria-live="polite"></p>
     <p id="status" class="status" role="status" aria-live="polite">Загрузка…</p>
     <div class="table-wrap">
@@ -93,6 +122,7 @@
       let state = null;
       let busy = false;
       let pendingSettings = null;
+      let pendingHistoryImport = null;
       byId("date-label").textContent = date;
       byId("work-date").value = date;
 
@@ -371,6 +401,99 @@
       function settingsPost(path, body) {
         return fetch(path, { method: "POST", headers: { "content-type": "application/json", "x-easy-mail-workspace": "1" }, body: JSON.stringify(body) });
       }
+
+      byId("history-preview").addEventListener("click", async () => {
+        const file = byId("history-file").files?.[0];
+        const output = byId("history-preview-result");
+        pendingHistoryImport = null;
+        byId("history-apply").hidden = true;
+        byId("history-revision-choice").hidden = true;
+        byId("history-revision-supersede").hidden = true;
+        if (!file) { output.textContent = "Выберите XLSX или ODS файл."; return; }
+        if (file.size > 2_000_000) { output.textContent = "Файл превышает лимит 2 МБ."; return; }
+        try {
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          let binary = "";
+          for (let offset = 0; offset < bytes.length; offset += 32_768) binary += String.fromCharCode(...bytes.subarray(offset, offset + 32_768));
+          const archiveBase64 = btoa(binary);
+          const response = await settingsPost("/api/history-import/preview", { source_name: file.name, archive_base64: archiveBase64 });
+          const result = await response.json();
+          if (!response.ok) throw new Error(result.error?.message || "Проверка импорта не выполнена");
+          output.replaceChildren();
+          putText(output, "p", `Дата: ${result.work_date}; строк: ${result.row_count}; SHA-256: ${result.file_sha256}. ${result.duplicate ? "Этот файл уже импортирован." : "Данные пока не сохранены."}`);
+          if (result.revision_conflicts?.length) {
+            putText(output, "p", `Найдены предыдущие версии: ${result.revision_conflicts.length}. Выберите действие явно.`);
+            byId("history-revision-choice").hidden = false;
+            byId("history-revision-supersede").hidden = false;
+          }
+          const table = document.createElement("table");
+          const head = document.createElement("tr");
+          for (const label of ["Строка", "Проект", "GT", "INC", "Дата", "Часы"]) putText(head, "th", label);
+          table.append(head);
+          for (const row of result.rows) {
+            const tr = document.createElement("tr");
+            for (const value of [row.source_row, row.project_code, row.activity_task_code || "—", row.client_task_code || "—", row.work_date, (row.hours_hundredths / 100).toFixed(2)]) putText(tr, "td", String(value));
+            table.append(tr);
+          }
+          output.append(table);
+          if (!result.duplicate && result.preview_id) {
+            pendingHistoryImport = { source_name: file.name, archive_base64: archiveBase64, preview_id: result.preview_id, conflicts: result.revision_conflicts?.length ?? 0 };
+            byId("history-apply").hidden = false;
+          }
+        } catch (error) {
+          output.textContent = error.message || "Файл не прошёл проверку.";
+        }
+      });
+
+      byId("history-apply").addEventListener("click", async () => {
+        if (!pendingHistoryImport) return;
+        const revisionAction = document.querySelector('input[name="history-revision"]:checked')?.value || "keep_both";
+        try {
+          const response = await settingsPost("/api/history-import/apply", { ...pendingHistoryImport, revision_action: revisionAction });
+          const result = await response.json();
+          if (!response.ok) throw new Error(result.error?.message || "Импорт не применён");
+          byId("history-preview-result").append(document.createTextNode(` Импортировано наблюдений: ${result.observations_added}; SHA-256: ${result.file_sha256}. Они служат свидетельствами, а не подтверждёнными правилами.`));
+          pendingHistoryImport = null;
+          byId("history-apply").hidden = true;
+        } catch (error) {
+          byId("history-preview-result").append(document.createTextNode(` Импорт остановлен: ${error.message}`));
+        }
+      });
+
+      byId("mapping-correction").addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const mapping = {
+          project_code: byId("mapping-project").value.trim(),
+          activity_task_code: byId("mapping-gt").value.trim() || null,
+          client_task_code: byId("mapping-inc").value.trim() || null,
+          replace_existing: byId("mapping-replace").checked,
+        };
+        if (!mapping.activity_task_code && !mapping.client_task_code) { byId("knowledge-status").textContent = "Укажите GT и/или INC."; return; }
+        const details = `Проект: ${mapping.project_code}\nGT: ${mapping.activity_task_code || "—"}\nINC: ${mapping.client_task_code || "—"}${mapping.replace_existing ? "\nБудут заменены конфликтующие подтверждённые связи." : ""}`;
+        if (!confirm(`Подтвердить эти поля?\n${details}`)) return;
+        const response = await settingsPost("/api/knowledge-base/mapping", mapping);
+        const result = await response.json();
+        if (!response.ok) {
+          const conflicts = result.error?.details?.mappings || [];
+          byId("knowledge-status").textContent = conflicts.length
+            ? `Найдены подтверждённые конфликты: ${conflicts.map((item) => `${item.project_code} / ${item.activity_task_code || "—"} / ${item.client_task_code || "—"}`).join("; ")}. Проверьте их перед заменой.`
+            : result.error?.message || "Связь не сохранена.";
+          return;
+        }
+        byId("knowledge-status").textContent = `Связь подтверждена. Заменено прежних связей: ${result.replaced_count}.`;
+      });
+
+      byId("project-alias-correction").addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const alias = byId("project-alias").value.trim();
+        const projectCode = byId("alias-project-code").value.trim();
+        if (!confirm(`Подтвердить алиас проекта?\nАлиас: ${alias}\nКод проекта: ${projectCode}`)) return;
+        const response = await settingsPost("/api/knowledge-base/project-alias", { alias, project_code: projectCode });
+        const result = await response.json();
+        byId("knowledge-status").textContent = !response.ok
+          ? result.error?.message || "Алиас не сохранён."
+          : result.ambiguous ? `Алиас ${result.alias} неоднозначен и не будет разрешён автоматически.` : `Алиас ${result.alias} подтверждён для ${result.project_code}.`;
+      });
 
       byId("settings-preview").addEventListener("click", async () => {
         const file = byId("settings-file").files?.[0];

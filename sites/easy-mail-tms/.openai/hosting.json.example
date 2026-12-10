@@ -1,0 +1,5 @@
+{
+  "project_id": "<PRIVATE_STAGING_SITE_ID_REQUIRED>",
+  "d1": "DB",
+  "capabilities": ["mcp"]
+}

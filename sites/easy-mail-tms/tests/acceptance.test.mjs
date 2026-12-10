@@ -6,26 +6,52 @@ import { createTestHarness } from "wrangler";
 const server = createTestHarness({ workers: [{ configPath: "./wrangler.toml" }] });
 const worker = server.getWorker();
 const ownerId = "lex-synthetic-owner";
+let db;
 
 before(async () => {
   await server.listen();
   await worker.applyD1Migrations("DB");
   const { DB } = await worker.getEnv();
+  db = DB;
   const fixture = await readFile(new URL("../fixtures/synthetic.sql", import.meta.url), "utf8");
   for (const statement of fixture.split(";").map((item) => item.trim()).filter(Boolean)) await DB.prepare(statement).run();
 });
 
 after(async () => server.close());
 
-async function rpc(method, params = {}) {
+async function rpc(method, params = {}, identity = ownerId) {
   const response = await server.fetch("https://tms.example.test/mcp", {
     method: "POST",
-    headers: { "content-type": "application/json", "oai-authenticated-user-id": ownerId },
+    headers: { "content-type": "application/json", "oai-authenticated-user-id": identity },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
   });
   assert.equal(response.status, 200);
   return response.json();
 }
+
+test("INC-only capture resolves confirmed project and GT before writing a draft", async () => {
+  const captureOwner = "lex-synthetic-inc-only-owner";
+  await db.batch([
+    db.prepare("INSERT INTO projects(owner_id, project_code, project_name, synthetic) VALUES (?, 'SYN-ONLY-P', 'Synthetic only project', 1)").bind(captureOwner),
+    db.prepare("INSERT INTO activity_tasks(owner_id, task_code, task_name, synthetic) VALUES (?, 'SYN-ONLY-GT', 'Synthetic activity', 1)").bind(captureOwner),
+    db.prepare("INSERT INTO client_tasks(owner_id, task_code, task_name, synthetic) VALUES (?, 'SYN-ONLY-INC', 'Synthetic incident', 1)").bind(captureOwner),
+    db.prepare("INSERT INTO knowledge_confirmed_mappings(owner_id, project_code, activity_task_code, client_task_code, source, created_at, updated_at) VALUES (?, 'SYN-ONLY-P', 'SYN-ONLY-GT', 'SYN-ONLY-INC', 'workspace_correction', 'now', 'now')").bind(captureOwner),
+  ]);
+  const resolution = await rpc("tools/call", { name: "tms_resolve_codes", arguments: { client_task_code: "SYN-ONLY-INC" } }, captureOwner);
+  const resolved = resolution.result.structuredContent;
+  assert.equal(resolved.status, "confirmed");
+  assert.equal(resolved.resolved.project_code, "SYN-ONLY-P");
+  assert.equal(resolved.resolved.activity_task_code, "SYN-ONLY-GT");
+  const written = await rpc("tools/call", { name: "tms_add_draft_entry", arguments: {
+    work_date: "2026-12-10", project_code: resolved.resolved.project_code,
+    activity_task_code: resolved.resolved.activity_task_code, client_task_code: "SYN-ONLY-INC",
+    task_name: "Synthetic incident title", work_description: "Prepared from the supplied title and confirmed code mapping",
+    duration_hundredths: 225, idempotency_key: "synthetic-inc-only-write-01", expected_timesheet_version: 1,
+  } }, captureOwner);
+  assert.equal(written.result.structuredContent.entry.projectCode, "SYN-ONLY-P");
+  assert.equal(written.result.structuredContent.entry.activityTaskCode, "SYN-ONLY-GT");
+  assert.equal(written.result.structuredContent.changed_entry_hours, 2.25);
+});
 
 test("Lex synthetic acceptance: cross-chat capture, review, export and draft-only restore", async () => {
   const firstView = await rpc("tools/call", { name: "tms_get_by_date", arguments: { work_date: "2026-12-10" } });

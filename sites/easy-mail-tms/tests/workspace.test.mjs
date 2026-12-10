@@ -18,6 +18,7 @@ after(async () => {
 });
 
 async function addDraft(ownerId, date, version, taskName) {
+  await db.prepare("INSERT INTO projects(owner_id, project_code, project_name, synthetic) VALUES (?, 'DEMO-ALPHA', 'Synthetic Alpha', 1) ON CONFLICT(owner_id, project_code) DO NOTHING").bind(ownerId).run();
   const service = new TmsService(db, { workspaceBaseUrl: "https://tms.example.test" });
   return service.addDraftEntry({
     ownerId,
@@ -262,6 +263,41 @@ test("void, finalize and reopen are audited Workspace-only state transitions", a
   assert.ok(actions.results.some((item) => item.action === "timesheet_finalized"));
   assert.ok(actions.results.some((item) => item.action === "timesheet_reopened"));
   assert.ok(actions.results.some((item) => item.action === "entry_voided"));
+});
+
+test("finalization refuses a confirmed row with a missing mandatory project code", async () => {
+  const ownerId = `workspace-finalize-project-${crypto.randomUUID()}`;
+  const service = new TmsService(db, { workspaceBaseUrl: "https://tms.example.test" });
+  const sheet = await service.ensureTimesheet(ownerId, "SYN-001", "2026-12-10");
+  await db.prepare(
+    `INSERT INTO timesheet_entries(id, owner_id, timesheet_id, project_code, activity_task_code, client_task_code, task_name, work_description, duration_hundredths, state, version, confirmation_digest, created_at, updated_at)
+     VALUES ('missing-project-row', ?, ?, NULL, NULL, NULL, 'Synthetic task', 'Synthetic detail', 100, 'confirmed', 1, 'synthetic-digest', 'now', 'now')`,
+  ).bind(ownerId, sheet.id).run();
+  await db.prepare("UPDATE daily_timesheets SET version = 2 WHERE id = ?").bind(sheet.id).run();
+  const response = await server.fetch("https://tms.example.test/api/timesheets/finalize", {
+    method: "POST",
+    headers: identityHeaders(ownerId, { origin: "https://tms.example.test", "x-easy-mail-workspace": "1" }),
+    body: JSON.stringify({ work_date: "2026-12-10", timesheet_id: sheet.id, expected_timesheet_version: 2 }),
+  });
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).error.code, "version_conflict_or_blocked");
+  const persisted = await db.prepare("SELECT state FROM daily_timesheets WHERE id = ?").bind(sheet.id).first();
+  assert.equal(persisted.state, "open");
+});
+
+test("approval challenge refuses unresolved or unknown project identifiers", async () => {
+  const ownerId = `workspace-approve-project-${crypto.randomUUID()}`;
+  const service = new TmsService(db, { workspaceBaseUrl: "https://tms.example.test" });
+  const draft = await service.addDraftEntry({
+    ownerId, employeeId: "SYN-001", workDate: "2026-12-10", idempotencyKey: `unresolved-${crypto.randomUUID()}`,
+    expectedTimesheetVersion: 1,
+    entry: { projectCode: null, activityTaskCode: null, clientTaskCode: null, taskName: "Synthetic", workDescription: "No project", durationHundredths: 100 },
+  });
+  const state = await (await server.fetch("https://tms.example.test/api/timesheets?date=2026-12-10", { headers: { "oai-authenticated-user-id": ownerId } })).json();
+  const currentEntry = state.timesheet.entries[0];
+  const response = await challenge(ownerId, "2026-12-10", 2, [{ entryId: draft.entry.id, version: currentEntry.version, digest: currentEntry.payloadDigest }]);
+  assert.equal(response.response.status, 409);
+  assert.match(response.body.error.message, /project/i);
 });
 
 test("a valid batch approval confirms every selected row in one timesheet version", async () => {

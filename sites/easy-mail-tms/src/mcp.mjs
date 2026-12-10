@@ -2,6 +2,7 @@ import { TmsError } from "./repository.mjs";
 import { TmsService } from "./service.mjs";
 import { createDateBackup } from "./backup.mjs";
 import { digestBytes, exportConfirmedDate, XLSX_TYPE } from "./export.mjs";
+import { resolveCodes } from "./knowledge-base.mjs";
 
 const PROTOCOL_VERSION = "2026-07-28";
 const MAX_BODY_BYTES = 32 * 1024;
@@ -22,6 +23,11 @@ const requiredEntry = ["task_name", "work_description", "duration_hundredths"];
 const TOOL_DEFINITIONS = [
   { name: "tms_get_current", description: "Get today's persistent timesheet for this authenticated user.", inputSchema: schema({}, []) },
   { name: "tms_get_by_date", description: "Get or lazily create a persistent timesheet for one date.", inputSchema: schema({ work_date: dateSchema }, ["work_date"]) },
+  { name: "tms_resolve_codes", description: "Resolve exact project, GT, and INC identifiers from confirmed mappings. Historical observations and imported favorites are evidence or suggestions only; ambiguous and unknown codes are never guessed.", inputSchema: schema({
+    project_code: optionalCode,
+    activity_task_code: optionalCode,
+    client_task_code: optionalCode,
+  }, []) },
   {
     name: "tms_add_draft_entry",
     description: "Add work to a draft. Returns current daily totals and the Workspace link; approval remains a separate user action in Workspace.",
@@ -138,11 +144,13 @@ async function callTool(name, args, request, env) {
   const service = new TmsService(env.DB, { workspaceBaseUrl: new URL(request.url).origin });
 
   switch (name) {
+    case "tms_resolve_codes":
+      return resolveCodes(env.DB, ownerId, args);
     case "tms_get_current":
     case "tms_get_by_date": {
       const workDate = name === "tms_get_current" ? currentDate(env.TMS_TIMEZONE ?? "Europe/Moscow") : date;
-      const timesheet = await service.ensureTimesheet(ownerId, employeeId, workDate);
-      return { timesheet, daily_summary: await service.getDailySummary(ownerId, employeeId, workDate) };
+      const view = await service.getTimesheetView(ownerId, employeeId, workDate);
+      return { timesheet: view.timesheet, daily_summary: view.dailySummary };
     }
     case "tms_add_draft_entry": {
       const result = await service.addDraftEntry({

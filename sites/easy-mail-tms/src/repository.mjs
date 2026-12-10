@@ -187,8 +187,7 @@ export class TmsRepository {
     statements.push(cleanupPending);
     try {
       await this.db.batch(statements);
-      const saved = await this.db.prepare("SELECT * FROM timesheet_entries WHERE id = ? AND owner_id = ?").bind(entryId, input.ownerId).first();
-      return { entry: mapEntry(saved), timesheetVersion: input.expectedTimesheetVersion + 1, idempotentReplay: false };
+      return { entry: JSON.parse(resultJson).entry, timesheetVersion: input.expectedTimesheetVersion + 1, idempotentReplay: false };
     } catch (error) {
       if (!isMutationGuardFailure(error)) throw error;
     }
@@ -266,8 +265,7 @@ export class TmsRepository {
     statements.push(cleanupPending);
     try {
       await this.db.batch(statements);
-      const saved = await this.db.prepare("SELECT * FROM timesheet_entries WHERE id = ? AND owner_id = ?").bind(entry.id, input.ownerId).first();
-      return { entry: mapEntry(saved), timesheetVersion: input.expectedTimesheetVersion + 1, idempotentReplay: false };
+      return { entry: JSON.parse(resultJson).entry, timesheetVersion: input.expectedTimesheetVersion + 1, idempotentReplay: false };
     } catch (error) {
       if (!isMutationGuardFailure(error)) throw error;
     }

@@ -1,4 +1,4 @@
-import { sha256 } from "./repository.mjs";
+import { sha256, TmsError } from "./repository.mjs";
 
 const XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 const MAX_EXPORT_ENTRIES = 500;
@@ -8,15 +8,21 @@ export async function exportConfirmedDate(db, ownerId, employeeId, workDate) {
   const [sheetResult, entryResult, settingsResult] = await db.batch([
     db.prepare("SELECT * FROM daily_timesheets WHERE owner_id = ? AND employee_id = ? AND work_date = ?").bind(ownerId, employeeId, workDate),
     db.prepare(
-      `SELECT e.project_code, e.activity_task_code, e.client_task_code, e.task_name, e.work_description, e.duration_hundredths, e.version, e.confirmation_digest
+      `SELECT e.project_code, e.activity_task_code, e.client_task_code, e.task_name, e.work_description, e.duration_hundredths, e.version, e.confirmation_digest,
+              p.project_code AS known_project_code
        FROM timesheet_entries e JOIN daily_timesheets s ON s.id = e.timesheet_id
+       LEFT JOIN projects p ON p.owner_id = e.owner_id AND p.project_code = e.project_code
        WHERE e.owner_id = ? AND s.owner_id = ? AND s.employee_id = ? AND s.work_date = ? AND e.state = 'confirmed'
        ORDER BY e.created_at, e.id LIMIT ?`,
     ).bind(ownerId, ownerId, employeeId, workDate, MAX_EXPORT_ENTRIES + 1),
     db.prepare("SELECT nickname FROM tms_user_settings WHERE owner_id = ?").bind(ownerId),
   ]);
   const sheet = sheetResult.results?.[0] ?? null;
-  const entries = sheet ? (entryResult.results ?? []) : [];
+  const selectedRows = sheet ? (entryResult.results ?? []) : [];
+  if (selectedRows.some((row) => !row.project_code || !row.known_project_code)) {
+    throw new TmsError("unresolved_required_field", "A confirmed entry has a missing or unknown required project code");
+  }
+  const entries = selectedRows.map(({ known_project_code: _knownProjectCode, ...entry }) => entry);
   const nickname = settingsResult.results?.[0]?.nickname?.trim() || "User";
   if (entries.length > MAX_EXPORT_ENTRIES) throw new Error("Timesheet has too many confirmed entries for one XLSX export");
   const bytes = createLegacyTmsXlsx(workDate, entries, nickname);
@@ -37,7 +43,13 @@ export async function digestBytes(bytes) {
 }
 
 function xml(value) {
-  return String(value).replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[character]);
+  const valid = Array.from(String(value)).filter((character) => {
+    const code = character.codePointAt(0);
+    return code === 0x9 || code === 0xa || code === 0xd ||
+      (code >= 0x20 && code <= 0xd7ff) || (code >= 0xe000 && code <= 0xfffd) ||
+      (code >= 0x10000 && code <= 0x10ffff);
+  }).join("");
+  return valid.replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[character]);
 }
 
 function columnName(index) {
@@ -60,6 +72,7 @@ function createLegacyTmsXlsx(workDate, entries, nickname) {
   rows[6][2] = "Проект";
   rows[7][2] = "Исполнитель";
   rows[9][6] = "Сумма часов";
+  rows[9][7] = entries.reduce((sum, entry) => sum + entry.duration_hundredths, 0) / 100;
   rows[10] = ["", "", ...LEGACY_HEADERS];
   for (const entry of entries) {
     rows.push(["", "", entry.project_code ?? "", displayDate(workDate), entry.work_description,
@@ -82,7 +95,7 @@ function legacyWorkbookFiles(rows, dataCount) {
       const value = row[columnIndex];
       const address = `${columnName(columnIndex + 1)}${rowNo}`;
       if (rowNo === 10 && columnIndex === 7) {
-        markup += `<c r="${address}" s="2"><f>SUM(H12:H${11 + dataCount})</f><v>0</v></c>`;
+        markup += `<c r="${address}" s="2"><f>SUM(H12:H${Math.max(12, 11 + dataCount)})</f><v>${Number(rows[9][7] ?? 0)}</v></c>`;
       } else if (value !== undefined && value !== "") {
         const style = rowNo === 3 && columnIndex === 2 ? 1 : rowNo === 10 && columnIndex === 6 ? 3 : rowNo === 11 && columnIndex >= 2 ? 4 : rowNo >= 12 && columnIndex === 7 ? 2 : 0;
         if (typeof value === "number") markup += `<c r="${address}" s="${style}"><v>${value}</v></c>`;
@@ -104,8 +117,8 @@ function legacyBaseFiles(sheetName) {
   const base = [
     ["[Content_Types].xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>`],
     ["_rels/.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
-    ["xl/workbook.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><calcPr calcMode="auto"/><sheets><sheet name="${xml(sheetName)}" sheetId="1" r:id="rId1"/></sheets></workbook>`],
-    ["xl/_rels/workbook.xml.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`],
+    ["xl/workbook.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${xml(sheetName)}" sheetId="1" r:id="rId1"/></sheets><calcPr calcMode="auto"/></workbook>`],
+    ["xl/_rels/workbook.xml.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`],
     ["xl/worksheets/sheet1.xml", ""],
   ];
   return base;

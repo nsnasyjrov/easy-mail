@@ -1,6 +1,12 @@
 DELETE FROM audit_events WHERE owner_id = 'lex-synthetic-owner';
 DELETE FROM workspace_challenges WHERE owner_id = 'lex-synthetic-owner';
 DELETE FROM idempotency_records WHERE owner_id = 'lex-synthetic-owner';
+DELETE FROM history_import_previews WHERE owner_id = 'lex-synthetic-owner';
+DELETE FROM knowledge_observations WHERE owner_id = 'lex-synthetic-owner';
+DELETE FROM historical_imports WHERE owner_id = 'lex-synthetic-owner';
+DELETE FROM knowledge_mapping_audit WHERE owner_id = 'lex-synthetic-owner';
+DELETE FROM knowledge_confirmed_mappings WHERE owner_id = 'lex-synthetic-owner';
+DELETE FROM knowledge_code_aliases WHERE owner_id = 'lex-synthetic-owner';
 DELETE FROM xlsx_exports WHERE owner_id = 'lex-synthetic-owner';
 DELETE FROM timesheet_backups WHERE owner_id = 'lex-synthetic-owner';
 DELETE FROM timesheet_entries WHERE owner_id = 'lex-synthetic-owner';
@@ -25,6 +31,9 @@ VALUES ('lex-synthetic-owner', 'GT-SYN-101', 'Synthetic implementation', 1),
 INSERT INTO client_tasks(owner_id, task_code, task_name, synthetic)
 VALUES ('lex-synthetic-owner', 'INC-SYN-901', 'Synthetic incident A', 1),
        ('lex-synthetic-owner', 'INC-SYN-902', 'Synthetic incident B', 1);
+INSERT INTO knowledge_confirmed_mappings(owner_id, project_code, activity_task_code, client_task_code, source, active, created_at, updated_at)
+VALUES ('lex-synthetic-owner', 'DEMO-ALPHA', 'GT-SYN-101', 'INC-SYN-901', 'workspace_correction', 1, '2026-12-10T00:00:00.000Z', '2026-12-10T00:00:00.000Z'),
+       ('lex-synthetic-owner', 'DEMO-BETA', 'GT-SYN-102', 'INC-SYN-902', 'workspace_correction', 1, '2026-12-10T00:00:00.000Z', '2026-12-10T00:00:00.000Z');
 INSERT INTO daily_timesheets(id, owner_id, employee_id, work_date, state, version, created_at, updated_at)
 VALUES ('lex-synthetic-timesheet-2026-12-10', 'lex-synthetic-owner', 'SYN-001', '2026-12-10', 'open', 3,
         '2026-12-10T00:00:00.000Z', '2026-12-10T00:00:00.000Z');

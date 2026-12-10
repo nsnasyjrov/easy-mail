@@ -59,6 +59,15 @@ export class TmsService {
     return buildDailySummaryFromTotals(snapshot.totals, this.workspaceBaseUrl);
   }
 
+  async getTimesheetView(ownerId, employeeId, workDate) {
+    await this.ensureTimesheet(ownerId, employeeId, workDate);
+    const snapshot = await this.repository.getTimesheetSnapshot(ownerId, employeeId, workDate);
+    return {
+      timesheet: { ...snapshot.sheet, entries: snapshot.entries },
+      dailySummary: buildDailySummaryFromTotals(snapshot.totals, this.workspaceBaseUrl),
+    };
+  }
+
   async addDraftEntry(input) {
     validateDate(input.workDate);
     validateEntry(input.entry);

@@ -1,6 +1,6 @@
 # EM-003 Acceptance Matrix
 
-**State:** local synthetic implementation is present and tested; cloud Site creation, D1 provisioning and deployment still require separate approval after cost/billing review. Actual Sites identity and ChatGPT live calls are unverified. Use synthetic data until separate employer/cloud-processing permission is confirmed.
+**State (EM-003-R2):** local synthetic acceptance implemented and under final CI verification. Cloud Site creation, D1 provisioning and deployment remain blocked pending separate authorization and account/billing/quota evidence. The available Sites inventory contains no TMS staging Site and does not expose billing ownership or free-tier limits. No deployment is claimed.
 
 Architecture and rationale: [EM-003 design](../superpowers/specs/2026-12-10-em-003-tms-design.md), [ADR-0001](../adr/0001-tms-persistence.md). The previous local-SQLite implementation plan is superseded and must not be executed.
 
@@ -17,9 +17,9 @@ Architecture and rationale: [EM-003 design](../superpowers/specs/2026-12-10-em-0
 | 9 | Worker restart and Site redeploy | D1 records and applied migrations persist | Partial: service instance persistence passed; Site redeploy unverified |
 | 10 | Next work date | Separate empty sheet; no carry-over | Not started |
 | 11 | XLSX export | Confirmed rows for selected date; exact legacy TMS 0.5 synthetic OOXML shape, formula, hidden rows/columns, dimensions, styles and Russian fields; digest/version evidence | Passed locally: structural OOXML assertions and confirmed-only tests. Corporate workbook remains unverified. |
-| 12 | Finalization requires reviewed confirmed rows | Finalization transition exists and blocks drafts/unresolved fields | Missing: finalization workflow is not implemented. Draft exclusion from export is not finalization evidence. |
+| 12 | Finalization requires reviewed confirmed rows and resolvable mandatory fields | Finalization transition blocks drafts, incomplete descriptions and missing/unknown project codes; nullable GT is allowed | Passed locally: D1 lifecycle tests, unknown-project rejection and XLSX export rejection; real staging approval boundary unverified |
 | 13 | Identity isolation | Unauthenticated and different Site user cannot read/change owner data | Passed locally: missing identity is rejected and owner-scoped queries are tested; Sites identity unverified |
-| 14 | Worker version update | D1 rows persist; migration state remains valid | Local migrations 0001–0004 applied in tests; remote Site/D1 upgrade unverified and not authorized |
+| 14 | Worker version update | D1 rows persist; migration state remains valid | Local migrations 0001–0006 applied in tests; remote Site/D1 upgrade unverified and not authorized |
 | 15 | MCP cannot approve its own mutation | No confirm/void/finalize MCP tool; Workspace confirmation bound to version/digest | Passed locally: MCP approval call rejected; Workspace challenge binds owner/date/fields/version/digest and expiry |
 | 16 | Synthetic data boundary | No real mail, company history, attachments, task descriptions, templates or production secret in staging/CI/Git | Passed for local fixtures/tests; cloud staging not created |
 | 17 | Resource and billing gate | Sites-created D1 account/billing mapping verified; free plan sufficient before provisioning | Blocked pending verification |
@@ -43,7 +43,9 @@ Architecture and rationale: [EM-003 design](../superpowers/specs/2026-12-10-em-0
 | 35 | Workspace editing and TMS reference UX | Manual add/edit/copy, project favorites, project-filtered tasks, unique GT autofill, date/history navigation and polling | Partially passed locally: add/edit/copy, favorites filter, unique auto-fill logic, mismatch notice, date/history, 10s polling; live browser behavior unverified |
 | 36 | Workspace norm configuration | User sets date-specific norm and receives refreshed totals | Passed locally: date exception API/UI and summary test |
 | 37 | Void/finalize/reopen | Workspace-only, audited transitions; finalization blocked by draft rows; stale state transitions are rejected | Passed locally: lifecycle and audit transition test |
-| 38 | KB resolver/mapping corrections | Alias support, project/GT/INC relationships, evidence/counts/confirmed mappings, exact-code and ambiguity behavior, Workspace corrections | Missing: not implemented |
-| 39 | Historical XLSX/ODS import | Bounded dry-run, hash dedupe, revision conflicts and provenance | Missing: not implemented |
+| 38 | KB resolver/mapping corrections | Alias support, project/GT/INC relationships, evidence/counts/confirmed mappings, exact-code and ambiguity behavior, nullable GT, Workspace corrections | Passed locally: exact MCP resolver and Workspace tests; favorites and historical rows remain suggestions until explicit correction |
+| 39 | Historical XLSX/ODS import | Bounded dry-run, SHA-256 dedupe, explicit same-date revision handling, source provenance and observation-only integration | Passed locally: synthetic XLSX/ODS, read-only preview, apply, dedupe, revision-choice and expiry tests; hosted upload behavior unverified |
+| 40 | Independent XLSX interoperability | Generated report opens in an independent workbook reader and formula cache/style/hidden dimensions are checked | Passed locally with openpyxl: H10 formula/cache, header style, hidden A/row 4, nickname and empty report |
+| 41 | Real private staging readiness | Actual Site identity, D1 binding/account ownership/free-tier limits, fixture provisioning, migrations and MCP binary delivery | Blocked: no TMS Site/D1 exists in available Sites inventory; billing/quota evidence unavailable; nothing provisioned |
 
 No cloud integration, Site access, remote D1 behavior, or live ChatGPT call is claimed by this acceptance matrix.

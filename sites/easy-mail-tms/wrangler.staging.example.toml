@@ -1,0 +1,15 @@
+# Template only. Replace the Site and D1 identifiers after separately approved provisioning.
+name = "easy-mail-tms-staging"
+main = "src/worker.mjs"
+compatibility_date = "2026-12-10"
+workers_dev = false
+migrations_dir = "migrations"
+
+[vars]
+TMS_EMPLOYEE_ID = "SYN-001"
+TMS_TIMEZONE = "Europe/Moscow"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "easy-mail-tms-staging"
+database_id = "<PRIVATE_STAGING_D1_ID_REQUIRED>"

@@ -45,6 +45,7 @@ test("MCP lists only the intended draft/read tools with strict schemas", async (
   assert.deepEqual(names, [
     "tms_get_current",
     "tms_get_by_date",
+    "tms_resolve_codes",
     "tms_add_draft_entry",
     "tms_update_draft_entry",
     "tms_get_pending_entries",

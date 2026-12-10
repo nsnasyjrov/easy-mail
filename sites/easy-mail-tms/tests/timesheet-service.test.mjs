@@ -68,6 +68,27 @@ test("a daily sheet is lazily created once and a draft persists across service i
   assert.equal(result.dailySummary.timesheet_url, "https://tms.example.test/workspace?date=2026-12-10");
 });
 
+test("mutation response returns the committed payload even if a later concurrent write changes the row", async () => {
+  const service = makeService();
+  const ownerId = newOwner();
+  await db.prepare(
+    `CREATE TRIGGER synthetic_after_insert_race AFTER INSERT ON timesheet_entries
+     WHEN NEW.task_name = 'race-trigger'
+     BEGIN UPDATE timesheet_entries SET work_description = 'later concurrent value', version = version + 1 WHERE id = NEW.id; END`,
+  ).run();
+  try {
+    const result = await service.addDraftEntry(addInput(ownerId, {
+      entry: { ...addInput(ownerId).entry, taskName: "race-trigger", workDescription: "committed payload" },
+    }));
+    assert.equal(result.entry.workDescription, "committed payload");
+    const current = await db.prepare("SELECT work_description, version FROM timesheet_entries WHERE id = ?").bind(result.entry.id).first();
+    assert.equal(current.work_description, "later concurrent value");
+    assert.equal(current.version, 2);
+  } finally {
+    await db.prepare("DROP TRIGGER synthetic_after_insert_race").run();
+  }
+});
+
 test("daily summary counts active states separately and leaves an unconfigured norm unknown", async () => {
   const service = makeService();
   const ownerId = newOwner();
