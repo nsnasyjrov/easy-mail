@@ -24,7 +24,7 @@ The live checks above are the user's report of independent execution in ChatGPT.
 
 - **OAuth scope:** the actual scope of the official Yandex MCP token is opaque and a distinct read-only scope has not been verified. The Worker allowlist constrains requests routed through Easy Mail, not direct use of a stolen token against Yandex.
 - **Global ordering:** inbox and sent results are paginated; sorting is page-local and provider-global ordering is not guaranteed.
-- **Corporate mail:** no corporate mailbox was connected or tested. Acceptance used a personal synthetic test account only.
+- **Corporate-data boundary:** the connected mailbox contains corporate correspondence, as clarified by the user. EM-001 live calls ran against that mailbox and used a synthetic test message; this does not establish employer authorization to process or disclose corporate data. No new bulk import is authorized by EM-003.
 - **Outbound mail:** SMTP OAuth and live submission are outside EM-001 and remain unverified; this acceptance did not authorize a real send.
 
 EM-001 is closed. The next scoped work is specified in [EM-002 — Secure Outbound Mail](EM-002-secure-outbound-mail.md).

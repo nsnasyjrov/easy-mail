@@ -1,6 +1,6 @@
 # Easy Mail
 
-Local-first Yandex Mail integration. EM-000 provides local read/search and guarded SMTP components; EM-001's owner-only Site-backed ChatGPT MCP has passed read-only live acceptance. Yandex documents its Mail MCP as a preview. The hosted read-only path does not expose SMTP or mailbox mutations.
+Local-first Yandex Mail integration. EM-000 provides local read/search and guarded SMTP components; EM-001's owner-only Site-backed ChatGPT MCP has passed read-only live acceptance. EM-003 design is proposed on `codex/em-003-tms-intelligence`; implementation awaits design approval. Yandex documents its Mail MCP as a preview. The hosted read-only path does not expose SMTP or mailbox mutations.
 
 ## Requirements
 
@@ -69,4 +69,4 @@ Open the owner Site through [chatgpt.com/sites](https://chatgpt.com/sites), then
 python scripts/check.py
 ```
 
-CI runs synthetic pytest, Ruff and MyPy on Ubuntu with Python 3.12 and 3.13 and on Windows with Python 3.13. It does not use real credentials or send mail. Independent ChatGPT live acceptance confirmed Inbox/Sent listing, search, read, metadata, XLSX retrieval and content inspection; its SHA-256 matched the original. Full schemas and anonymized response shapes are recorded under `docs/research/`. SMTP authorization remains unverified. See [EM-002 — Secure Outbound Mail](docs/specs/EM-002-secure-outbound-mail.md) for the next phase specification.
+CI runs synthetic pytest, Ruff and MyPy on Ubuntu with Python 3.12 and 3.13 and on Windows with Python 3.13. It does not use real credentials or send mail. Independent ChatGPT live acceptance confirmed Inbox/Sent listing, search, read, metadata, XLSX retrieval and content inspection; its SHA-256 matched the original. The connected mailbox contains corporate correspondence; employer authorization for further processing or disclosure is unverified. Full schemas and anonymized response shapes are recorded under `docs/research/`. SMTP authorization remains unverified. See [EM-002 — Secure Outbound Mail](docs/specs/EM-002-secure-outbound-mail.md) and [EM-003 design](docs/superpowers/specs/2026-12-10-em-003-tms-design.md).

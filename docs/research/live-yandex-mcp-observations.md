@@ -1,6 +1,6 @@
 # Live Yandex MCP observations
 
-Captured from the personal synthetic test mailbox using the token read from Windows Credential Manager. Message values, addresses, message IDs, URLs with query strings and body text are intentionally omitted.
+Captured during read-only acceptance using a synthetic test message in the connected mailbox. The user later clarified that this mailbox contains corporate correspondence; it was not a personal test mailbox. Message values, addresses, message IDs, URLs with query strings and body text are intentionally omitted. This observation does not establish employer permission for further processing or disclosure.
 
 ## Search and read
 

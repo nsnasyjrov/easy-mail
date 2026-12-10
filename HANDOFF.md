@@ -2,21 +2,24 @@
 
 ## Current state
 
-- EM-001 ChatGPT read-only integration is accepted and closed. Independent live acceptance confirmed auth status, Inbox/Sent listing, search, message read, metadata and retrieval of the synthetic XLSX; its SHA-256 matched the original and cells A1:C2 were read.
-- Published root commit: `ea3989ee2402a5dc14aa0a5f5fd3e3a61a57027a`, branch `codex/em-001-read-only-integration`. GitHub Actions run [48556490593](https://github.com/nsnasyjrov/easy-mail/actions/runs/48556490593) passed Ubuntu Python 3.12/3.13 and Windows Python 3.13.
-- The existing private Site deployment was left unchanged. It exposes `/` and `/mcp`, uses Sites identity for access control, and keeps the Yandex OAuth token in a redacted Sites Secret. No token, personal message content, addresses or attachment bytes were recorded.
-- No mail was sent, modified or deleted. SMTP OAuth and live sending have not been tested. Easy Finance was not changed.
+- Current branch: `codex/em-003-tms-intelligence`, based on EM-001 accepted commit `fbbc2b250f6a60c3729656b9b650a677c9a74197`.
+- EM-001 remains accepted. Its live test used a synthetic message in the connected mailbox; the user has clarified that mailbox also contains corporate correspondence. This is not a personal test mailbox and does not establish employer permission for further processing or disclosure.
+- EM-003 architecture/design and acceptance matrix are drafted. Implementation has not started and is gated on user approval of the design. Storage choice A (local SQLite; don't retain source files) was selected by the user.
+- No new mailbox search/import was run. No corporate report, message content, address, or attachment was added to the repository. No SMTP operation, Site deployment change, Easy Finance change, or merge was performed.
+- Earlier EM-001 code commit `ea3989ee2402a5dc14aa0a5f5fd3e3a61a57027a` passed GitHub Actions run [48556490593](https://github.com/nsnasyjrov/easy-mail/actions/runs/48556490593) on Ubuntu Python 3.12/3.13 and Windows Python 3.13.
 
-## Remaining risks
+## EM-003 design files
 
-- Official Yandex MCP OAuth scope is opaque; a dedicated read-only scope is unverified. A stolen token may have broader authority when used directly with Yandex.
-- Inbox/Sent ordering is page-local; provider-global ordering is not guaranteed.
-- No corporate mailbox was connected or tested. Acceptance used a personal synthetic test account.
+- [Architecture and design](docs/superpowers/specs/2026-12-10-em-003-tms-design.md)
+- [Acceptance matrix](docs/specs/EM-003-acceptance.md)
 
-## Next work
+Design assumptions requiring explicit gates:
 
-- EM-001 requires no further work. EM-002 spec is at [docs/specs/EM-002-secure-outbound-mail.md](docs/specs/EM-002-secure-outbound-mail.md).
-- EM-000 already implements local draft preparation, digest-bound CLI approval, an explicit local sending-enable switch, SMTP OAuth support, durable SQLite state and no automatic retry for uncertain outcomes. EM-002 must treat these as existing baseline and focus on SMTP-provider validation and release acceptance rather than duplicating the controls.
-- Do not perform live SMTP authorization or send a real message without the relevant user instruction. Keep the existing deployment and Easy Finance unchanged.
+- Preliminary historical counts and project/GT examples remain unverified; no independent mailbox-wide inspection is permitted before employer authorization.
+- The SQLite database stores normalized work descriptions and is plaintext in this design. Use a user-private directory and require a device-encrypted volume before authorized corporate imports; revisit if that condition cannot be met.
+- The corporate XLSX template is unverified and is not included in Git. Template-specific acceptance requires an authorized template or sanitized equivalent.
+- Direct ChatGPT access to local history and binary XLSX delivery remain unverified. The current Sites deployment stays read-only and receives no TMS history.
 
-See [STATUS.md](STATUS.md), [EM-001 acceptance matrix](docs/specs/EM-001-read-only-integration.md), and [EM-002 specification](docs/specs/EM-002-secure-outbound-mail.md).
+## Next step
+
+Review the design document. After approval, create the detailed implementation plan and start EM-003-A with synthetic fixtures only. Employer authorization, the local data location/device encryption, and a verified/sanitized template are separate gates before real data import. Do not start EM-002, SMTP, merge, or alter the existing Site.

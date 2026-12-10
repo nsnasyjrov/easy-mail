@@ -17,9 +17,9 @@
 
 1. **OAuth scope:** the scope of the official Yandex MCP token is opaque; a distinct read-only scope is unverified. The Worker allowlist limits calls through Easy Mail but cannot reduce the authority of a stolen token used directly against Yandex.
 2. **Global ordering:** inbox and sent results are paginated; sorting is page-local and provider-global ordering is not guaranteed.
-3. **Corporate mail:** no corporate mailbox was connected or tested. Acceptance used a personal synthetic test account.
+3. **Corporate-data boundary:** the connected mailbox contains corporate correspondence; EM-001 live calls used a synthetic test message inside that mailbox. Employer authorization for further processing or disclosure is unverified. No new bulk import was performed or authorized.
 4. **Outbound mail:** SMTP OAuth and live submission remain unverified and outside EM-001. No live send was performed.
 
 ## Next
 
-EM-001 is closed. [EM-002 — Secure Outbound Mail](docs/specs/EM-002-secure-outbound-mail.md) is prepared as a specification only; implementation and live SMTP acceptance have not started.
+EM-001 is closed. EM-002 remains a specification only; implementation and live SMTP acceptance have not started. EM-003 design is proposed on `codex/em-003-tms-intelligence`; implementation has not started pending design approval. See [EM-003 design](docs/superpowers/specs/2026-12-10-em-003-tms-design.md) and [acceptance matrix](docs/specs/EM-003-acceptance.md).

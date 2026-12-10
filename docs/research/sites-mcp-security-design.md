@@ -2,7 +2,7 @@
 
 ## Platform boundary
 
-The existing Site is private with a custom owner-only access policy. Sites authenticates each MCP caller and forwards requests only when its ACL permits access. The Worker additionally requires the injected `oai-authenticated-user-id`. This ID is Site-scoped; the Worker relies on the Sites owner-only policy instead of comparing it with the account-level owner ID. The user previously reported a successful ChatGPT `health_check` call. No OAuth token has been transferred to Site runtime secrets.
+The existing Site is private with a custom owner-only access policy. Sites authenticates each MCP caller and forwards requests only when its ACL permits access. The Worker additionally requires the injected `oai-authenticated-user-id`. This ID is Site-scoped; the Worker relies on the Sites owner-only policy instead of comparing it with the account-level owner ID. The user previously reported a successful ChatGPT `health_check` call. The Yandex OAuth token was later configured as a Sites runtime secret for the owner-only read-only mail deployment; its value was not read or included in this repository. The connected mailbox contains corporate correspondence, and the Site allowlist does not establish employer authorization to process or disclose that data.
 
 ## Read-only Worker
 

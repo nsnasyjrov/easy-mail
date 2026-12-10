@@ -36,7 +36,7 @@ Local Yandex Mail read/search/attachment access and guarded SMTP send through a 
 | Windows-specific behavior | Pass locally | Full check suite ran on Windows 11 / Python 3.13.2; synthetic keyring guard test is included. |
 | GitHub Actions | Pass | Run [48366589904](https://github.com/nsnasyjrov/easy-mail/actions/runs/48366589904) passed pytest, Ruff and MyPy on Ubuntu Python 3.12/3.13 and Windows Python 3.13 for live adapter changes. |
 | Easy Finance plugin availability | Partial / independent | Existing personal Easy Finance tool answered a read-only sync-status call (`status=partial`, `sync_state=completed`). No Easy Mail route/integration confirmed and plugin was not changed. |
-| Outbound email | Not run by design | No SMTP authentication or submission was attempted. Only the user's pre-existing synthetic test message was read; no corporate mail was accessed. |
+| Outbound email | Not run by design | No SMTP authentication or submission was attempted. Earlier read-only acceptance used a synthetic test message in the connected mailbox; the user has since clarified that the mailbox also contains corporate correspondence. No mailbox-wide historical import was part of this spike. |
 | ChatGPT Sites MCP probe | Pass (user-reported call) | Separate owner-only Site deployed with MCP capability and a single authenticated `health_check`; Plugin Management reports already installed. User supplied the successful ChatGPT tool result (`structuredContent.status=ok`). The tool is not exposed in this conversation for independent repetition. No Yandex token was moved to the cloud. |
 
 ## Synthetic checks
