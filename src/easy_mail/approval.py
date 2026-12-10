@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import hashlib
 import hmac
 import json
 import secrets
@@ -9,7 +11,7 @@ import threading
 from typing import Any, cast
 
 from easy_mail.auth import SecretStore
-from easy_mail.models import OperationPreview
+from easy_mail.models import AttachmentMetadata, OperationPreview
 from easy_mail.outbox import OutboxService
 
 
@@ -26,8 +28,26 @@ class _ApprovalHandler(socketserver.StreamRequestHandler):
             operation_id = str(request.get("operation_id", ""))
             if request.get("action") == "preview":
                 response = server.outbox.approval_preview(operation_id).model_dump()
+            elif request.get("action") == "attachment":
+                metadata, content = server.outbox.attachment_content(
+                    operation_id, int(request.get("index", -1))
+                )
+                response = {
+                    "metadata": metadata.model_dump(),
+                    "data_base64": base64.b64encode(content).decode("ascii"),
+                }
             elif request.get("action") == "approve":
                 result = server.outbox.approve_local(operation_id, str(request.get("digest", "")))
+                response = result.model_dump()
+            elif request.get("action") == "unknown_status":
+                result = server.outbox.status(operation_id)
+                if result.state != "unknown":
+                    raise RuntimeError("operation does not have an unknown SMTP result")
+                response = result.model_dump()
+            elif request.get("action") == "reconcile_unknown":
+                result = server.outbox.reconcile_unknown(
+                    operation_id, outcome=str(request.get("outcome", ""))
+                )
                 response = result.model_dump()
             else:
                 response = {"error": "unsupported local approval action"}
@@ -95,7 +115,33 @@ class ApprovalChannelClient:
     def approve(self, operation_id: str, digest: str) -> dict[str, Any]:
         return self._request({"action": "approve", "operation_id": operation_id, "digest": digest})
 
-    def _request(self, payload: dict[str, Any]) -> dict[str, Any]:
+    def get_attachment(self, operation_id: str, index: int) -> tuple[AttachmentMetadata, bytes]:
+        response = self._request(
+            {"action": "attachment", "operation_id": operation_id, "index": index},
+            max_response_bytes=16 * 1024 * 1024,
+        )
+        try:
+            metadata = AttachmentMetadata.model_validate(response["metadata"])
+            content = base64.b64decode(response["data_base64"], validate=True)
+        except (KeyError, ValueError, TypeError) as exc:
+            raise RuntimeError("local approval channel returned invalid attachment data") from exc
+        if len(content) != metadata.size_bytes:
+            raise RuntimeError("local approval channel attachment size verification failed")
+        if not hmac.compare_digest(hashlib.sha256(content).hexdigest(), metadata.sha256):
+            raise RuntimeError("local approval channel attachment hash verification failed")
+        return metadata, content
+
+    def get_unknown_status(self, operation_id: str) -> dict[str, Any]:
+        return self._request({"action": "unknown_status", "operation_id": operation_id})
+
+    def reconcile_unknown(self, operation_id: str, outcome: str) -> dict[str, Any]:
+        return self._request(
+            {"action": "reconcile_unknown", "operation_id": operation_id, "outcome": outcome}
+        )
+
+    def _request(
+        self, payload: dict[str, Any], *, max_response_bytes: int = 2_000_000
+    ) -> dict[str, Any]:
         token = self.store.get("approval_channel_token")
         port = self.store.get("approval_channel_port")
         if not token or not port:
@@ -105,7 +151,7 @@ class ApprovalChannelClient:
             with socket.create_connection(("127.0.0.1", int(port)), timeout=5) as connection:
                 connection.sendall(json.dumps(payload).encode("utf-8") + b"\n")
                 with connection.makefile("rb") as response_stream:
-                    response = json.loads(response_stream.readline(2_000_000))
+                    response = json.loads(response_stream.readline(max_response_bytes))
         except (OSError, ValueError, json.JSONDecodeError):
             raise RuntimeError("local approval channel is unavailable") from None
         if not isinstance(response, dict):

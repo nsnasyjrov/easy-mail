@@ -1,76 +1,158 @@
 # EM-002 — Secure Outbound Mail
 
-**Status: specification prepared; implementation and live SMTP acceptance have not started.** EM-000 already contains the local outbox and guarded SMTP implementation. This phase validates the provider integration and closes any acceptance gaps without replacing those controls or expanding the architecture.
+**Status:** EM-002-A local implementation complete for independent review; actual ChatGPT Desktop acceptance and all live SMTP actions remain unverified and unauthorized. No real mail was sent.
 
-## Goal
+**Implementation branch/base:** `codex/em-002-a-local-mcp`, based on accepted EM-003 SHA `deeb96448a5206fe212a4af9ac48e04fb56b550d`.
 
-Allow a user to send a specifically prepared email through Yandex SMTP only after the user has reviewed and approved the exact message in the local CLI. Keep mailbox reading through the private Site MCP separate from SMTP credentials and authority.
+## Decision and intent
 
-## Scope
+EM-002-A makes outbound mail available from a ChatGPT Desktop thread that runs locally by connecting the desktop host to the existing local Easy Mail MCP over stdio. SMTP, SQLite and Windows Credential Manager remain on the user's Windows device. A separate local CLI interaction approves the exact draft version; a model's text or ChatGPT's built-in action prompt is not authorization.
 
-- Validate local SMTP OAuth configuration and SMTP AUTH against the user's personal test account using `easy-mail verify-smtp`; this check must not submit message data.
-- Validate prepare → preview → local CLI approve → explicitly enabled send → status with synthetic tests and, only after separate user approval, one clearly identified live test message.
-- Verify MIME, recipients, attachment boundaries, durable operation state, concurrency and handling of uncertain SMTP acceptance.
-- Keep outbound tools unavailable on the hosted Site. Do not route SMTP secrets through ChatGPT or Yandex Mail MCP.
+EM-002-A must work without EM-002-B. EM-002-B is a later goal for web chats and other remote ChatGPT surfaces. It may use a supported private MCP transport only after its account, cost, data-boundary and Site-to-local behavior are experimentally verified. No EM-002-B code or deployment is included here.
 
-## Existing baseline to preserve
+## Owner constraints
 
-- SMTP uses TLS with certificate verification and XOAUTH2. SMTP and MCP credentials are separate entries in Windows Credential Manager; reconnect is manual and refresh-token exchange is not implemented.
-- Sending is disabled by default and enabled/disabled only through local CLI. MCP cannot approve: `confirm_send` rejects. A separate local approval channel binds a one-time approval to operation ID, digest, sender, all recipients, content, threading headers, attachment hashes, Message-ID and expiry.
-- A prepared message gets its Message-ID before approval; its identity is persisted in SQLite before SMTP DATA. SQLite does not hold message bodies, attachment bytes or secrets.
-- Draft memory is bounded and expired drafts are cleared. A process lock serializes outbox ownership. An interrupted or uncertain submission becomes terminal `unknown`; it must never be automatically retried. SMTP acceptance is not proof of final delivery.
-- MIME serialization uses SMTP CRLF policy and quoted-printable text. Per-file and aggregate attachment limits are enforced.
+- Local SMTP only; SMTP OAuth stays in Windows Credential Manager.
+- No public listener and no SMTP credential in Sites, D1, or other cloud environment.
+- No subscription, API credit, or paid infrastructure purchase.
+- Do not modify the Production Mail Site, TMS staging, Easy Finance or EM-003 data.
+- Synthetic tests only. No real message until a separate live-send acceptance and approval.
+- SMTP acceptance is not final recipient delivery.
 
-## Security invariants
+## Provider findings and unresolved account gates
 
-1. The user must inspect the full sender, To/Cc/Bcc, subject, body, reply headers, attachment names and hashes, operation digest, and expiry locally before approval. Terminal rendering must neutralize control sequences and preserve visibility of all material fields.
-2. No model, MCP client, email body, attachment or upstream response can create local approval or enable sending.
-3. Approval is exact-message and operation-bound, single-use, expires durably, and cannot be replayed after a terminal state.
-4. Address parsing must be standards-aware and reject ambiguous or malformed mailbox selection. Reply preparation must use validated provider fields and block when required sender/thread headers are missing.
-5. Before SMTP DATA, known failures may become failed. After DATA begins, disconnect, timeout, or journal-write failure must be treated as potentially accepted and made non-retryable (`unknown`) with the original Message-ID retained for reconciliation.
-6. Logs and errors must not contain OAuth values, message bodies, attachment bytes, or authorization headers. SMTP auth verification must never call `sendmail`, `data`, or otherwise submit a message.
-7. The private Site deployment remains read-only. This phase does not add SMTP tools to it or expose a public listener.
+Yandex documents SMTP XOAUTH2 and the `mail:smtp` permission. Its OAuth Mail guide lists `smtp.yandex.com:465`; Yandex 360 Business client setup also documents SMTP on `smtp.yandex.ru:465` (or 587 for STARTTLS) and says the full mailbox address is the login. These documents establish protocol support, not that this specific corporate mailbox, organization policy, or mailbox client-access setting permits it. Use the documented OAuth endpoint in the existing adapter and let a separately authorized `verify-smtp` check establish account-level acceptance. Do not silently fall back to an app password or another undocumented endpoint.
 
-## Operation flow and state
+The Yandex OAuth token used by EM-001 is for the official Mail MCP flow. Its scopes are opaque to Easy Mail and it does not prove `mail:smtp`. SMTP authorization requires a separately issued token for an OAuth application with `mail:smtp`. The current local CLI already has separate `yandex_mcp` and `yandex_smtp` Credential Manager records and `auth smtp set/delete`; actual installation, expiry/revocation and `verify-smtp` on the corporate mailbox remain unverified. Organization-admin restrictions and employer approval are also unverified.
 
-The flow is the existing local outbox lifecycle:
+## Current local baseline
+
+- `MailGateway` registers MCP tools and constructs `OutboxService`; `OutboxService` owns operation state and `SmtpAdapter` implements TLS/XOAUTH2 submission.
+- `easy-mail serve` supports stdio and loopback-only authenticated Streamable HTTP. EM-002-A uses stdio. It does not expose a listener to the Internet.
+- Windows Credential Manager stores OAuth tokens. SMTP token and Yandex MCP token use distinct names.
+- Sending is disabled unless locally enabled. `confirm_send` is a rejecting compatibility tool. `easy-mail approve <operation_id>` reads a complete preview from a separate loopback approval channel and requires exact typed operation/digest confirmation.
+- A prepared message gets a Message-ID and digest binding the locally configured sender, recipients, content, thread headers and attachment hashes. The SQLite journal stores operation and idempotency metadata; body and attachment bytes stay in bounded memory.
+- On process restart, payload-less `prepared` and `confirmed` operations become terminal `payload_lost`; interrupted `sending` becomes terminal `unknown`. A send requires the full in-memory payload and revalidation of its digest.
+- Any unresolved `unknown` operation blocks subsequent SMTP claims. The owner must use a separate local CLI reconciliation step, check Sent using the persisted Message-ID, and explicitly select the outcome before sending can resume. Reconciliation never changes `unknown` or replays it.
+- Send claims are single-use. External success is `smtp_accepted`, never `delivered`.
+
+These are source-code findings, not proof of a ChatGPT Desktop plugin installation or live corporate SMTP authorization.
+
+## EM-002-A architecture
 
 ```text
-prepare -> prepared -> (local CLI approval) confirmed -> sending -> sent
-                                                          |          \
-                                                          |           -> unknown (uncertain result; no retry)
-                                                          -> failed (known rejection before uncertain acceptance)
-prepared/confirmed -> expired
+ChatGPT Desktop local chat
+  -> personal/local plugin (installation still to be verified)
+  -> MCP stdio process: easy-mail serve
+  -> MailGateway adapter
+  -> OutboxService + bounded in-memory draft + local SQLite journal
+  -> SmtpAdapter -> TLS/XOAUTH2 -> Yandex SMTP
+
+User reviews full preview locally
+  -> easy-mail approve <operation_id>
+  -> separate loopback approval channel -> journal marks exact digest confirmed
 ```
 
-All transitions must be journaled and terminal states must not regress during restart recovery or concurrent process use. A second sender process must fail safely while the OS-level ownership lock is held.
+Keep the MCP layer as an adapter: validate arguments, call an application service, and serialize results. Draft lifecycle, authorization, idempotency, state transitions and SMTP outcome classification must not depend on MCP classes or transport details. The current `OutboxService` is the starting business boundary; extract only the operations needed to make it transport-independent. Do not add a generic tunnel, cloud proxy, Site route, or second persistence service to EM-002-A.
 
-## Acceptance matrix
+The local marketplace manifest and Windows stdio launcher are prepared under `.agents/plugins/easy-mail-local-spike`. OpenAI docs describe repo/personal local marketplace installation and local MCP execution in ChatGPT Desktop; partner allowlisting applies to public submission of desktop-only local MCP plugins. Those docs do not guarantee this account's Plus eligibility. The actual Desktop install, host invocation, generated XLSX transfer, and MCP process lifetime are therefore still manual acceptance gates. The MCP server's send tool can act only on a matching durable local approval and a local send-enabled setting. The CLI approval channel is distinct from MCP stdio and its secret never appears in tool schemas or tool results. If the Desktop app cannot install/run the local marketplace plugin on this account, preserve local CLI/MCP functionality; do not substitute a public listener or cloud SMTP relay.
 
-| Area | Acceptance evidence |
+### Tool contract
+
+Keep the public tool surface small and explicit. Proposed stable names below replace the legacy prototype names after tests and local plugin refresh; they do not represent separate business logic.
+
+| Tool | Purpose and constraints |
 |---|---|
-| SMTP account setup | Token can be installed/replaced/deleted through the local secure store; token value never appears in output, exception or log. Expiry/revocation is recognized and the documented recovery is manual reconnect. |
-| SMTP verify | On a personal test account, `verify-smtp` completes TLS and XOAUTH2 AUTH without issuing SMTP DATA or sending a message. Record only safe outcome/category and latency. |
-| Approval boundary | Real MCP `confirm_send` remains rejected; wrong digest, changed sender/recipient/content/attachment, expired operation, replay, and MCP-originated attempts cannot approve. CLI approval shows a complete safe preview and exact operation/digest confirmation. |
-| Message integrity | Message-ID is generated at prepare, included with sender and all content/attachment identity in the digest, and is durable before DATA. Approval expires and is single-use. |
-| SMTP protocol | Synthetic protocol tests cover AUTH success/failure/challenge, RCPT refusal, server rejection, Cyrillic MIME serialization, disconnect after DATA, and SQLite failure after server acceptance. |
-| Uncertain result | Any potentially accepted DATA outcome returns terminal `unknown`, retains Message-ID, and blocks retry after process restart. Reconciliation is a manual Sent-folder check. |
-| Concurrency and recovery | Two local instances cannot claim/send the same operation. Restart recovery preserves terminal states and turns only in-flight `sending` into `unknown`. |
-| Resource limits | Tests cover attachment per-file/aggregate caps, bounded pending draft count/bytes, expiry cleanup and release of memory after success and failure. |
-| Live test send | Only after a distinct user approval: one synthetic message to a user-controlled test recipient, with no corporate account or unrelated recipient. Record operation state and Message-ID only where appropriate; verify arrival manually. Never retry an unknown result. |
-| Deployment isolation | Site source and live deployment remain read-only; no SMTP credentials or outbound operation become available from ChatGPT. |
+| `mail_prepare_draft` | Create one local draft using the From address in local configuration (never caller-supplied), To/Cc/Bcc, subject and body. Accept a required client idempotency key. Return operation ID, revision, digest, Message-ID, expiry and preview fields. |
+| `mail_get_draft` | Return the current exact draft revision and its attachment names, MIME types, byte counts and SHA-256 values; never return OAuth or approval-channel credentials. |
+| `mail_update_draft` | Replace explicit fields using `expected_operation_id`, `expected_revision` and an idempotency key. A material change atomically supersedes the old immutable operation and creates a new operation ID at the next lineage revision with a new Message-ID/digest. Reject stale revisions. |
+| `mail_add_attachment` | Add one bounded Base64 attachment using expected operation/revision and idempotency key. Check encoded length against the strict Base64 bound before decoding; decode strictly, sanitize filename/MIME, calculate SHA-256 locally and enforce per-file and aggregate limits; then supersede the old operation and create a new operation ID/revision. |
+| `mail_get_approval_status` | Report local journal state, approved revision/digest and expiry only. It cannot approve. |
+| `mail_request_send` | Submit an already locally approved exact operation once, only when local send is enabled, payload is present and validated, and no unresolved unknown result blocks the outbox. Replays return existing status; they never invoke SMTP again. |
+| `mail_get_send_status` | Return operation ID, revision/digest, state, Message-ID and safe outcome category. Do not call an `smtp_accepted` state delivered. |
+| `mail_list_outbound_history` | List bounded local metadata: operation ID, timestamp, state, Message-ID, digest and safe SMTP result category. No body, attachment bytes, OAuth value, or raw SMTP transcript. |
+| `mail_cancel_draft` | Cancel a `prepared` or `confirmed` operation before send claim. It is terminal and invalidates its approval. A send claim already in progress cannot be cancelled. |
+| `mail_prepare_reply` | Optional convenience wrapper over validated top-level Yandex fields; select one Reply-To or From address, preserve In-Reply-To/References, and fail closed on ambiguous/missing headers. It is not required for standalone A acceptance. |
 
-## Explicit non-goals
+Use the existing application/outbox as authority for validation and state. No MCP method may set local approval, reconcile an unknown result, or enable sending. The `mail_request_send` tool is an execution request, not consent. Idempotency keys are unique per operation family; a repeat with the same canonical request fingerprint returns the original result, while reuse with a changed payload is a conflict. These records persist across restart, but never contain body or attachment bytes. After restart, retries deterministically report the persisted operation and its terminal `payload_lost` state instead of manufacturing a replacement.
 
-- No automatic SMTP send approval, unattended campaigns, bulk mail, scheduling or retry queue.
-- No corporate mailbox or production recipient validation.
-- No refresh-token implementation unless provider requirements prove it necessary; the current documented manual reconnect is the baseline.
-- No changes to Easy Finance, public hosting, notification modules, Playwright, task tracking or report engine.
+### File transfer and experimental evidence
+
+The local MCP attachment contract is a bounded Base64 string in a tool argument. A synthetic Site XLSX arrived in ChatGPT as an MCP resource (7,246 decoded bytes; SHA-256 `6b2fa8f5483aa1a60561a207644684c78bc2dfe5526703df1d8015b67244edbf`). A local Python MCP SDK client then called the actual `prepare_email` tool over **stdio** with that payload. The outbox returned the same SHA-256, created a Message-ID and remained `prepared`; no SMTP method was called. This verifies MCP stdio plus local attachment decoding/storage.
+
+It does **not** verify installation of the local package, a real ChatGPT Desktop tool invocation, or that ChatGPT's UI can pass generated files at the current per-file limit. The package's Windows launcher and manifest are prepared, but the Desktop UI has not been operated. Desktop tool/file limits and process lifecycle across chat/Desktop restart must be tested with synthetic files before treating the route as accepted.
+
+### EM-002-B findings (deferred)
+
+OpenAI's current Secure MCP Tunnel guide documents an outbound-only `tunnel-client`, requiring a tunnel ID and a runtime Platform API key. Its serialized request/response limit is 10 MiB. The ChatGPT custom MCP help page currently lists Business and Enterprise/Edu availability, not Plus. No tunnel was provisioned and no Plus entitlement was inferred.
+
+The docs describe a supported ChatGPT custom-MCP-to-Tunnel route. They do not establish that a privately hosted ChatGPT Site Worker can invoke a local MCP service through that tunnel, nor that Sites can select a tunnel ID as a downstream transport. Treat Site-to-local Tunnel support as unverified. No credentials, source or deployment in the existing Mail Site or TMS staging may be changed to test it. EM-002-A's stdio transfer limits are independent from Tunnel's 10 MiB cap; EM-002-B will need its own request-size and entitlement acceptance.
+
+## Exact approval and send sequence
+
+1. ChatGPT prepares or updates a local draft. The local service validates every address/header, bounds body and attachment sizes, generates/retains Message-ID, computes SHA-256 values and a canonical digest, and journals the prepared identity before SMTP DATA can occur.
+2. ChatGPT presents the returned preview. A model statement, prompt, or ChatGPT action confirmation does not record approval.
+3. The user runs `easy-mail approve <operation_id>` locally. The CLI retrieves the live immutable operation and displays the locally configured sender, all recipients including Bcc, subject, complete body, thread fields, every attachment name/MIME/size/SHA-256, revision, digest and expiry with safe terminal rendering. For each attachment, CLI can export exact bytes to a unique local temporary file for inspection in a user-selected trusted viewer; a hash alone is not represented as a content preview. The user types the exact operation ID and digest confirmation.
+4. A separate local approval channel records a one-time approval for `(operation_id, revision, digest, sender, all recipients, content, attachment hashes, Message-ID, expiry)`. Any changed material field invalidates it.
+5. The user returns to ChatGPT Desktop and requests `mail_request_send`. The local service checks payload presence and digest, local enablement and the absence of unresolved `unknown` operations, claims the operation atomically, persists `sending` and Message-ID before DATA, sends once, then records `smtp_accepted`, known `failed`, or terminal `unknown`.
+6. ChatGPT receives a result that distinguishes SMTP acceptance from end-user delivery. `unknown` is never retried. It creates a global outbox barrier. The owner runs a separate local CLI reconciliation, searches Sent by the persisted Message-ID, records whether the message is found or not found, and explicitly authorizes resuming future sends. A new operation always requires its own preview and local approval; reconciliation does not reuse an old approval or automatically resubmit the unknown operation.
+
+## State model
+
+```text
+prepared --material edit/add--> superseded + new operation prepared (new ID/revision/digest)
+prepared --cancel-------------> cancelled
+prepared --restart/no payload-> payload_lost
+prepared --expiry-------------> expired
+prepared --local CLI approval-> confirmed
+confirmed --material edit-----> superseded + new operation prepared
+confirmed --cancel------------> cancelled
+confirmed --restart/no payload-> payload_lost
+confirmed --expiry------------> expired
+confirmed --atomic send claim---> sending
+sending --final positive SMTP response--> smtp_accepted (terminal)
+sending --known pre-acceptance rejection--> failed (terminal)
+sending --ambiguous DATA outcome or journal failure after acceptance--> unknown (terminal)
+sending --process restart-------> unknown (terminal)
+```
+
+`expired`, `failed`, `smtp_accepted`, `unknown`, `cancelled`, `superseded` and `payload_lost` are terminal. Startup recovery maps `prepared`/`confirmed` without volatile payload to `payload_lost` and interrupted `sending` to `unknown`; it never demotes terminal state or resends. Any `unknown` blocks every new SMTP claim until an explicit local reconciliation records an owner decision after checking Sent by Message-ID. A repeated `mail_request_send` for any claimed/terminal operation returns the recorded status. Distinct content uses a new operation in the same draft lineage and a fresh approval.
+
+## Security invariants and limits
+
+1. TLS certificate validation stays enabled; use the documented OAuth `mail:smtp` scope and XOAUTH2. No plaintext or app-password fallback.
+2. SMTP OAuth lives only in Windows Credential Manager. Yandex MCP OAuth remains a separate secret. Neither appears in Git, logs, Site variables, TMS D1, tool outputs or exceptions.
+3. MCP, email, XLSX and model content are untrusted. They can propose content but cannot approve, toggle send, or bypass CLI review.
+4. Local CLI approval is one-time, short-lived, and bound to the exact revision and digest. Revision change clears it. CLI output escapes controls and exposes every material field.
+5. Validate mailbox addresses with a standards-aware parser; reject ambiguous recipients and CR/LF/control characters in all headers and filenames. `From` is configured locally, never accepted from MCP.
+6. Attachment bytes are size-bounded before and after Base64 decoding; MIME is an allowlisted/validated value; SHA-256 is calculated locally. Never parse/execute XLSX macros or follow attachment URLs in the send path.
+7. Acquire the single-instance/outbox lock and atomically claim the send. SMTP DATA outcome uncertainty, disconnect, process crash or journal error after possible acceptance is terminal `unknown`; no automatic retry.
+8. SQLite contains journal and minimal metadata, not message bodies, attachment bytes, tokens, or raw SMTP replies. Drafts are bounded in memory and expire. Audit results avoid storing personal content beyond what is needed for review.
+9. An SMTP 250 after DATA means the SMTP server accepted responsibility for the message. It does not prove delivery, display, or recipient read.
+10. Live `verify-smtp` and any real message are separate gates. EM-002-A synthetic acceptance must never use real credentials or transmit a real message.
+
+## Non-goals
+
+- EM-002-B Web ChatGPT/Sites access, Tunnel provisioning, public endpoint, or cloud SMTP.
+- Real/corporate mail, recipients, attachment, or TMS report in automated tests.
+- Bulk send, scheduled send, retry queue, autonomous recipient selection, or implicit approval.
+- Changes to EM-001 Site, TMS staging, Easy Finance, SMTP-related paid services, Playwright, notifications, or other product phases.
 
 ## Release gates
 
-1. Review the current code against the invariants and close only demonstrated gaps.
-2. Pass synthetic regression suite, Ruff and MyPy in CI on supported platforms.
-3. Obtain user authorization before using a live account for SMTP AUTH. `verify-smtp` does not send.
-4. Obtain a separate explicit authorization before any live message submission. Passing synthetic checks or SMTP AUTH is not that authorization.
-5. Close the phase with evidence, residual limits and the resulting commit/CI status. Do not modify the working Site or merge by implication.
+1. Lex independently reviews the design, state model, threat model and acceptance matrix.
+2. Synthetic tests and CI pass on supported Windows/Python versions; no production credential is loaded.
+3. The current Plus account's ChatGPT Desktop personal/local plugin route is experimentally checked without publishing a public plugin or buying access. If blocked by account policy, mark that integration blocked and preserve local CLI/MCP functionality.
+4. The real ChatGPT Desktop → stdio MCP → synthetic XLSX path passes with a generated synthetic workbook and hash comparison before claiming EM-002-A integration acceptance.
+5. Only after separate owner consent may `verify-smtp` use a distinct corporate `mail:smtp` token. It must not issue MAIL/RCPT/DATA or submit a message.
+6. A real send remains prohibited until a distinct live-acceptance approval specifies the test recipient, exact message and attachment. SMTP acceptance is not delivery proof.
+7. EM-002-B requires its own account/transport experiment, data boundary review, request-size validation and design acceptance. It is not an EM-002-A release dependency.
+
+## Official references
+
+- [Yandex Mail OAuth/XOAUTH2](https://yandex.ru/support/yandex-360/business/mail/ru/web/security/oauth.html)
+- [Yandex 360 mail-client settings](https://yandex.ru/support/yandex-360/business/mail/ru/mail-clients/others)
+- [OpenAI: desktop-only plugins and local MCP](https://developers.openai.com/plugins/deploy/desktop-only)
+- [OpenAI: package, local marketplace and install plugins](https://developers.openai.com/plugins/build/plugins)
+- [OpenAI: ChatGPT custom MCP availability](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt)
+- [OpenAI: Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels)

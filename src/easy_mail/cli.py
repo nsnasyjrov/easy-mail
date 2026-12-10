@@ -5,7 +5,9 @@ import getpass
 import os
 import secrets
 import sys
+import tempfile
 from collections.abc import Callable
+from pathlib import Path
 from unicodedata import category
 
 from easy_mail.approval import ApprovalChannelClient, ApprovalChannelServer
@@ -41,6 +43,10 @@ def main() -> None:
     send_control.add_argument("action", choices=("enable", "disable"))
     approve = subparsers.add_parser("approve", help="inspect and approve one prepared send")
     approve.add_argument("operation_id")
+    reconcile = subparsers.add_parser(
+        "reconcile", help="reconcile an unknown SMTP result after checking the Sent folder"
+    )
+    reconcile.add_argument("operation_id")
     args = parser.parse_args()
 
     if args.command == "auth":
@@ -89,6 +95,9 @@ def main() -> None:
         return
     if args.command == "approve":
         approve_operation(args.operation_id, client=ApprovalChannelClient(store))
+        return
+    if args.command == "reconcile":
+        reconcile_unknown_operation(args.operation_id, client=ApprovalChannelClient(store))
         return
 
     if args.command == "verify-smtp":
@@ -139,11 +148,63 @@ def approve_operation(
         ("Body", preview.body),
     ):
         output_fn(f"{label}: {safe_terminal_text(value)}")
+    for index, attachment in enumerate(preview.attachment_details):
+        inspect_answer = input_fn(
+            f"Inspect {safe_terminal_text(attachment.filename)} bytes before approval? [y/N]: "
+        )
+        if inspect_answer.casefold() not in {"y", "yes"}:
+            continue
+        actual, content = client.get_attachment(operation_id, index)
+        if actual != attachment:
+            raise RuntimeError("attachment metadata changed after preview")
+        suffix = Path(attachment.filename).suffix
+        with tempfile.NamedTemporaryFile(
+            mode="wb", prefix="easy-mail-inspect-", suffix=suffix, delete=False
+        ) as inspection_copy:
+            inspection_copy.write(content)
+            inspection_path = inspection_copy.name
+        output_fn(
+            "Inspection copy: "
+            f"{inspection_path} (open manually in a trusted viewer; not opened by Easy Mail)"
+        )
     required = f"SEND {preview.operation_id} {preview.digest}"
     if input_fn(f"Type exactly '{required}' to approve: ") != required:
         return False
     client.approve(preview.operation_id, preview.digest)
     output_fn("Local approval recorded. The MCP client may now request sending if enabled.")
+    return True
+
+
+def reconcile_unknown_operation(
+    operation_id: str,
+    *,
+    client: ApprovalChannelClient,
+    input_fn: Callable[[str], str] = input,
+    output_fn: Callable[[str], None] = print,
+) -> bool:
+    status = client.get_unknown_status(operation_id)
+    message_id = status.get("message_id")
+    if not isinstance(message_id, str) or not message_id:
+        raise RuntimeError("unknown operation has no persisted Message-ID for reconciliation")
+    output_fn(f"Operation: {safe_terminal_text(operation_id)}")
+    output_fn(f"Message-ID: {safe_terminal_text(message_id)}")
+    output_fn(
+        "Search the Sent folder for this exact Message-ID before choosing. "
+        "This does not retry the unknown operation."
+    )
+    if input_fn(f"Type exactly 'FOUND {operation_id}' if present: ") == f"FOUND {operation_id}":
+        outcome = "found"
+    else:
+        if input_fn(f"Type exactly 'NOT FOUND {operation_id}' if absent: ") != (
+            f"NOT FOUND {operation_id}"
+        ):
+            return False
+        outcome = "not_found"
+    client.reconcile_unknown(operation_id, outcome)
+    output_fn(
+        f"Recorded local reconciliation ({outcome}). Operation remains unknown and cannot be "
+        "resent; future approved operations may proceed."
+    )
     return True
 
 

@@ -77,8 +77,16 @@ class EmailDraft(BaseModel):
         return self
 
 
+class AttachmentMetadata(BaseModel):
+    filename: str
+    content_type: str
+    size_bytes: int
+    sha256: str
+
+
 class OperationPreview(BaseModel):
     operation_id: str
+    revision: int = 1
     digest: str
     expires_at: str
     from_address: str | None = None
@@ -92,6 +100,7 @@ class OperationPreview(BaseModel):
     references: list[str]
     attachment_names: list[str]
     attachment_sha256: list[str]
+    attachment_details: list[AttachmentMetadata] = Field(default_factory=list)
 
 
 class SendResult(BaseModel):

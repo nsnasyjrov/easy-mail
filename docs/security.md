@@ -1,5 +1,16 @@
 # Security model
 
+## EM-002-A local outbound boundary (implementation; Desktop acceptance pending)
+
+- ChatGPT Desktop is intended to launch a local stdio MCP child process from a personal/repo local marketplace package. A launcher and manifest exist under `.agents/plugins/easy-mail-local-spike`. The SMTP adapter, SQLite journal, bounded draft bytes, and distinct Yandex `mail:smtp` OAuth credential stay on the Windows host. No public listener or cloud credential is part of A.
+- MCP is an untrusted request surface. It can prepare or request execution but cannot create approval or enable sending. The separate local CLI renders every material field and records one short-lived approval bound to the immutable operation ID, revision, digest, sender, all recipients, content, attachment hashes, Message-ID and expiry.
+- A material edit creates a new operation in the same draft lineage and terminally marks the previous operation `superseded`; old approval is never reusable. The process-level lock and SQLite journal provide one-time send claim. Any uncertain post-DATA result is terminal `unknown`; no automatic retry.
+- Actual plugin installation and Desktop→local stdio invocation remain unverified. Current OpenAI docs describe local Desktop marketplace testing; partner allowlisting applies to public desktop-only MCP submissions. Neither fact proves this account can install the local package. The local synthetic stdio test is not evidence that the ChatGPT host can launch it.
+- Recovery invalidates volatile payload by design: `prepared`/`confirmed` become terminal `payload_lost`; interrupted `sending` becomes `unknown`. A global send barrier blocks later operations until the owner uses the CLI to reconcile the unknown Message-ID after a Sent-folder check. The old operation is never retried.
+- Material changes create a new operation ID and revision. Stable idempotency keys are bound to canonical request fingerprints; key reuse with a changed request conflicts. CLI cancellation is permitted only before the send claim. SMTP success is recorded as `smtp_accepted`, not delivery.
+- Attachment bytes stay in bounded memory; the approval CLI can export the exact reviewed bytes to a temporary file before approval. The SQLite journal stores only state, identity, digest and bounded operational metadata.
+- EM-002-B Secure MCP Tunnel/Site-to-local behavior remains a separate unverified experiment. No tunnel, Platform API key, paid resource, Site configuration, or cloud SMTP credential is included in A.
+
 ## EM-003 local D1 review delta
 
 - EM-003 Worker routes require the Site-injected `oai-authenticated-user-id`; unknown identities fail closed. Workspace state-changing routes require same-origin checks plus the Workspace marker header.

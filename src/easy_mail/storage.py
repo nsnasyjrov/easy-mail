@@ -14,10 +14,14 @@ class OperationState(StrEnum):
     PREPARED = "prepared"
     CONFIRMED = "confirmed"
     SENDING = "sending"
-    SENT = "sent"
+    SMTP_ACCEPTED = "smtp_accepted"
+    SENT = "smtp_accepted"
     FAILED = "failed"
     UNKNOWN = "unknown"
     EXPIRED = "expired"
+    CANCELLED = "cancelled"
+    SUPERSEDED = "superseded"
+    PAYLOAD_LOST = "payload_lost"
 
 
 class OutboxError(RuntimeError):
@@ -35,6 +39,10 @@ class JournalEntry:
     expires_at: datetime
     state: OperationState
     message_id: str | None
+    lineage_id: str
+    revision: int
+    created_at: datetime
+    updated_at: datetime
 
 
 def _utc_now() -> datetime:
@@ -67,6 +75,42 @@ class OutboxJournal:
                 updated_at TEXT NOT NULL
             )"""
         )
+        columns = {row[1] for row in self._db.execute("PRAGMA table_info(send_operations)")}
+        if "lineage_id" not in columns:
+            self._db.execute(
+                "ALTER TABLE send_operations ADD COLUMN lineage_id TEXT NOT NULL DEFAULT ''"
+            )
+        if "revision" not in columns:
+            self._db.execute(
+                "ALTER TABLE send_operations ADD COLUMN revision INTEGER NOT NULL DEFAULT 1"
+            )
+        self._db.execute(
+            "UPDATE send_operations SET lineage_id = operation_id WHERE lineage_id = ''"
+        )
+        self._db.execute(
+            """CREATE TABLE IF NOT EXISTS request_idempotency (
+                action TEXT NOT NULL,
+                request_key TEXT NOT NULL,
+                request_fingerprint TEXT NOT NULL,
+                operation_id TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                PRIMARY KEY(action, request_key)
+            )"""
+        )
+        self._db.execute(
+            """CREATE TABLE IF NOT EXISTS unknown_reconciliations (
+                operation_id TEXT PRIMARY KEY,
+                outcome TEXT NOT NULL CHECK(outcome IN ('found', 'not_found')),
+                reconciled_at TEXT NOT NULL,
+                FOREIGN KEY(operation_id) REFERENCES send_operations(operation_id)
+            )"""
+        )
+        # Normalize the internal name used by pre-EM-002-A journals.
+        with self._db:
+            self._db.execute(
+                "UPDATE send_operations SET state = ? WHERE state = 'sent'",
+                (OperationState.SMTP_ACCEPTED,),
+            )
         # A previous process may have died after DATA was started. Never replay it.
         with self._db:
             self._db.execute(
@@ -77,7 +121,7 @@ class OutboxJournal:
                 "UPDATE send_operations SET state = ?, updated_at = ? "
                 "WHERE state IN (?, ?)",
                 (
-                    OperationState.EXPIRED,
+                    OperationState.PAYLOAD_LOST,
                     _utc_now().isoformat(),
                     OperationState.PREPARED,
                     OperationState.CONFIRMED,
@@ -109,35 +153,124 @@ class OutboxJournal:
                 fcntl.flock(self._lock_file.fileno(), fcntl.LOCK_UN)
             self._lock_file.close()
 
-    def create(self, digest: str, expires_at: datetime, message_id: str) -> str:
+    def create(
+        self,
+        digest: str,
+        expires_at: datetime,
+        message_id: str,
+        *,
+        lineage_id: str | None = None,
+        revision: int = 1,
+        request_type: str | None = None,
+        request_key: str | None = None,
+        request_fingerprint: str | None = None,
+        supersede_operation_id: str | None = None,
+        expected_revision: int | None = None,
+    ) -> str:
+        if (request_type is None) != (request_key is None) or (request_key is None) != (
+            request_fingerprint is None
+        ):
+            raise OutboxError("idempotency action, key and fingerprint must be supplied together")
+        if request_key is not None:
+            self._validate_idempotency_key(request_key)
         operation_id = uuid.uuid4().hex
         now = _utc_now().isoformat()
+        lineage = lineage_id or operation_id
+        expired = False
         with self._lock, self._db:
-            self._db.execute(
-                "INSERT INTO send_operations VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (
-                    operation_id,
-                    digest,
-                    expires_at.isoformat(),
+            if request_key is not None:
+                row = self._db.execute(
+                    "SELECT request_fingerprint, operation_id FROM request_idempotency "
+                    "WHERE action = ? AND request_key = ?",
+                    (request_type, request_key),
+                ).fetchone()
+                if row is not None:
+                    if row[0] != request_fingerprint:
+                        raise OutboxError("idempotency key was reused with a different payload")
+                    return str(row[1])
+            if supersede_operation_id is not None:
+                previous = self.get(supersede_operation_id)
+                if previous.revision != expected_revision or previous.state not in {
                     OperationState.PREPARED,
-                    message_id,
-                    now,
-                    now,
-                ),
-            )
+                    OperationState.CONFIRMED,
+                }:
+                    raise OutboxError("stale operation or revision; update was rejected")
+                if previous.expires_at <= _utc_now():
+                    self._set_state(supersede_operation_id, OperationState.EXPIRED)
+                    expired = True
+                else:
+                    lineage = previous.lineage_id
+                    revision = previous.revision + 1
+                    self._set_state(supersede_operation_id, OperationState.SUPERSEDED)
+            if not expired:
+                self._db.execute(
+                    """INSERT INTO send_operations
+                       (operation_id, digest, expires_at, state, message_id, created_at, updated_at,
+                        lineage_id, revision) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        operation_id,
+                        digest,
+                        expires_at.isoformat(),
+                        OperationState.PREPARED,
+                        message_id,
+                        now,
+                        now,
+                        lineage,
+                        revision,
+                    ),
+                )
+                if request_key is not None:
+                    self._db.execute(
+                        "INSERT INTO request_idempotency VALUES (?, ?, ?, ?, ?)",
+                        (request_type, request_key, request_fingerprint, operation_id, now),
+                    )
+        if expired:
+            raise OutboxError("draft has expired")
         return operation_id
+
+    def lookup_idempotency(
+        self, action: str, request_key: str, request_fingerprint: str
+    ) -> str | None:
+        self._validate_idempotency_key(request_key)
+        with self._lock:
+            row = self._db.execute(
+                "SELECT request_fingerprint, operation_id FROM request_idempotency "
+                "WHERE action = ? AND request_key = ?",
+                (action, request_key),
+            ).fetchone()
+        if row is None:
+            return None
+        if row[0] != request_fingerprint:
+            raise OutboxError("idempotency key was reused with a different payload")
+        return str(row[1])
+
+    @staticmethod
+    def _validate_idempotency_key(request_key: str) -> None:
+        if not request_key or len(request_key) > 200 or any(
+            ord(char) < 33 for char in request_key
+        ):
+            raise OutboxError("idempotency key must be 1 to 200 printable non-space characters")
 
     def get(self, operation_id: str) -> JournalEntry:
         with self._lock:
             row = self._db.execute(
-                "SELECT operation_id, digest, expires_at, state, message_id "
+                "SELECT operation_id, digest, expires_at, state, message_id, lineage_id, revision, "
+                "created_at, updated_at "
                 "FROM send_operations WHERE operation_id = ?",
                 (operation_id,),
             ).fetchone()
         if row is None:
             raise OutboxError("send operation not found")
         return JournalEntry(
-            row[0], row[1], datetime.fromisoformat(row[2]), OperationState(row[3]), row[4]
+            row[0],
+            row[1],
+            datetime.fromisoformat(row[2]),
+            OperationState(row[3]),
+            row[4],
+            row[5],
+            row[6],
+            datetime.fromisoformat(row[7]),
+            datetime.fromisoformat(row[8]),
         )
 
     def confirm(self, operation_id: str) -> JournalEntry:
@@ -158,6 +291,10 @@ class OutboxJournal:
     def claim_send(self, operation_id: str) -> JournalEntry:
         expired = False
         with self._lock, self._db:
+            if self._has_unresolved_unknown_locked():
+                raise OutboxError(
+                    "an unresolved unknown SMTP result blocks sending; reconcile it locally first"
+                )
             entry = self.get(operation_id)
             if entry.state is not OperationState.CONFIRMED:
                 raise OutboxError(f"operation must be confirmed before send (state: {entry.state})")
@@ -183,11 +320,64 @@ class OutboxJournal:
             raise OutboxError("confirmation has expired")
         return self.get(operation_id)
 
+    def has_unresolved_unknown(self) -> bool:
+        with self._lock:
+            return self._has_unresolved_unknown_locked()
+
+    def _has_unresolved_unknown_locked(self) -> bool:
+        row = self._db.execute(
+            """SELECT 1 FROM send_operations AS operations
+               LEFT JOIN unknown_reconciliations AS reconciliations
+                 ON reconciliations.operation_id = operations.operation_id
+               WHERE operations.state = ? AND reconciliations.operation_id IS NULL
+               LIMIT 1""",
+            (OperationState.UNKNOWN,),
+        ).fetchone()
+        return row is not None
+
+    def reconcile_unknown(self, operation_id: str, outcome: str) -> None:
+        if outcome not in {"found", "not_found"}:
+            raise OutboxError("reconciliation outcome must be found or not_found")
+        with self._lock, self._db:
+            entry = self.get(operation_id)
+            if entry.state is not OperationState.UNKNOWN or not entry.message_id:
+                raise OutboxError("only an unknown operation with Message-ID can be reconciled")
+            existing = self._db.execute(
+                "SELECT outcome FROM unknown_reconciliations WHERE operation_id = ?",
+                (operation_id,),
+            ).fetchone()
+            if existing is not None:
+                if existing[0] != outcome:
+                    raise OutboxError("unknown operation was already reconciled differently")
+                return
+            self._db.execute(
+                "INSERT INTO unknown_reconciliations VALUES (?, ?, ?)",
+                (operation_id, outcome, _utc_now().isoformat()),
+            )
+
     def complete(self, operation_id: str, message_id: str) -> JournalEntry:
         with self._lock, self._db:
             if self.get(operation_id).state is not OperationState.SENDING:
                 raise OutboxError("only an active send can be completed")
             self._set_state(operation_id, OperationState.SENT, message_id)
+        return self.get(operation_id)
+
+    def cancel(self, operation_id: str, expected_revision: int) -> JournalEntry:
+        expired = False
+        with self._lock, self._db:
+            entry = self.get(operation_id)
+            if entry.revision != expected_revision or entry.state not in {
+                OperationState.PREPARED,
+                OperationState.CONFIRMED,
+            }:
+                raise OutboxError("operation cannot be cancelled from its current state")
+            if entry.expires_at <= _utc_now():
+                self._set_state(operation_id, OperationState.EXPIRED)
+                expired = True
+            else:
+                self._set_state(operation_id, OperationState.CANCELLED)
+        if expired:
+            raise OutboxError("draft has expired")
         return self.get(operation_id)
 
     def fail(self, operation_id: str, *, unknown: bool = False) -> JournalEntry:
@@ -201,14 +391,42 @@ class OutboxJournal:
         self, operation_id: str, state: OperationState, message_id: str | None = None
     ) -> None:
         current = self.get(operation_id).state
+        allowed = {
+            OperationState.PREPARED: {
+                OperationState.CONFIRMED,
+                OperationState.FAILED,
+                OperationState.EXPIRED,
+                OperationState.CANCELLED,
+                OperationState.SUPERSEDED,
+                OperationState.PAYLOAD_LOST,
+            },
+            OperationState.CONFIRMED: {
+                OperationState.SENDING,
+                OperationState.FAILED,
+                OperationState.EXPIRED,
+                OperationState.CANCELLED,
+                OperationState.SUPERSEDED,
+                OperationState.PAYLOAD_LOST,
+            },
+            OperationState.SENDING: {
+                OperationState.SMTP_ACCEPTED,
+                OperationState.FAILED,
+                OperationState.UNKNOWN,
+            },
+        }
         terminal = {
-            OperationState.SENT,
+            OperationState.SMTP_ACCEPTED,
             OperationState.FAILED,
             OperationState.UNKNOWN,
             OperationState.EXPIRED,
+            OperationState.CANCELLED,
+            OperationState.SUPERSEDED,
+            OperationState.PAYLOAD_LOST,
         }
         if current in terminal and current is not state:
             raise OutboxError(f"terminal operation state cannot regress from {current}")
+        if state not in allowed.get(current, set()):
+            raise OutboxError(f"invalid operation state transition from {current} to {state}")
         self._db.execute(
             "UPDATE send_operations SET state = ?, message_id = COALESCE(?, message_id), "
             "updated_at = ? WHERE operation_id = ?",
@@ -230,3 +448,31 @@ class OutboxJournal:
                 ),
             )
             return cursor.rowcount
+
+    def count_operations(self) -> int:
+        with self._lock:
+            return int(self._db.execute("SELECT COUNT(*) FROM send_operations").fetchone()[0])
+
+    def list_history(self, limit: int) -> list[dict[str, str | int | None]]:
+        if not 1 <= limit <= 100:
+            raise OutboxError("history limit must be between 1 and 100")
+        with self._lock:
+            rows = self._db.execute(
+                """SELECT operation_id, lineage_id, revision, digest, state, message_id,
+                          created_at, updated_at
+                   FROM send_operations ORDER BY created_at DESC, operation_id DESC LIMIT ?""",
+                (limit,),
+            ).fetchall()
+        return [
+            {
+                "operation_id": row[0],
+                "lineage_id": row[1],
+                "revision": row[2],
+                "digest": row[3],
+                "state": row[4],
+                "message_id": row[5],
+                "created_at": row[6],
+                "updated_at": row[7],
+            }
+            for row in rows
+        ]

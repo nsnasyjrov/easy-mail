@@ -29,11 +29,11 @@ def test_local_mcp_client_discovers_required_tools(tmp_path):
     async def get_names():
         async with create_connected_server_and_client_session(server) as client:
             result = await client.list_tools()
-            return {tool.name for tool in result.tools}
+            return {tool.name: tool.inputSchema for tool in result.tools}
 
     names = asyncio.run(get_names())
 
-    assert names == {
+    assert set(names) == {
         "get_mail_status",
         "list_mail_capabilities",
         "search_messages",
@@ -44,7 +44,18 @@ def test_local_mcp_client_discovers_required_tools(tmp_path):
         "confirm_send",
         "send_email",
         "get_send_status",
+        "mail_prepare_draft",
+        "mail_get_draft",
+        "mail_update_draft",
+        "mail_add_attachment",
+        "mail_get_approval_status",
+        "mail_request_send",
+        "mail_get_send_status",
+        "mail_list_outbound_history",
+        "mail_cancel_draft",
     }
+    assert "from" not in names["mail_prepare_draft"]["properties"]
+    assert "message_id" not in names["mail_prepare_draft"]["properties"]
 
 
 def test_agent_cannot_confirm_send_through_mcp(tmp_path):
@@ -123,3 +134,166 @@ def test_mcp_client_cannot_enable_outbound_send(tmp_path):
 
     assert result.isError is True
     assert gateway.outbox.status(preview.operation_id).state == OperationState.CONFIRMED
+
+
+def test_new_mcp_send_tool_rejects_unapproved_request(tmp_path):
+    gateway = MailGateway(data_dir=tmp_path, store=MemorySecretStore())
+    calls = []
+
+    class SyntheticSender:
+        def send(self, draft):
+            calls.append(draft.message_id)
+            return draft.message_id
+
+    gateway.outbox._sender = SyntheticSender()
+    gateway.store.set("send_enabled", "true")
+    preview = gateway.outbox.prepare(
+        EmailDraft(to=["recipient@example.test"], subject="Report", body="Body"),
+        sender_email="sender@example.test",
+    )
+    server = create_server(gateway)
+
+    async def try_send():
+        async with create_connected_server_and_client_session(server) as client:
+            return await client.call_tool(
+                "mail_request_send",
+                {"operation_id": preview.operation_id, "expected_revision": 1},
+            )
+
+    result = asyncio.run(try_send())
+    assert result.isError is True
+    assert gateway.outbox.status(preview.operation_id).state == OperationState.PREPARED
+    assert calls == []
+
+
+
+
+def test_new_mcp_attachment_and_update_tools_are_idempotent(tmp_path):
+    gateway = MailGateway(data_dir=tmp_path, store=MemorySecretStore())
+    gateway.email = "sender@example.test"
+    server = create_server(gateway)
+
+    async def workflow():
+        async with create_connected_server_and_client_session(server) as client:
+            prepared = await client.call_tool(
+                "mail_prepare_draft",
+                {
+                    "idempotency_key": "prepare-attachment",
+                    "to": ["recipient@example.test"],
+                    "subject": "Synthetic",
+                    "body": "Original",
+                },
+            )
+            first = prepared.structuredContent
+            data = {
+                "operation_id": first["operation_id"],
+                "expected_revision": 1,
+                "idempotency_key": "attach-1",
+                "filename": "synthetic.xlsx",
+                "content_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "data_base64": "c3ludGhldGljLXhsc3g=",
+            }
+            attached = await client.call_tool("mail_add_attachment", data)
+            repeated = await client.call_tool("mail_add_attachment", data)
+            updated = await client.call_tool(
+                "mail_update_draft",
+                {
+                    "operation_id": attached.structuredContent["operation_id"],
+                    "expected_revision": 2,
+                    "idempotency_key": "update-1",
+                    "changes": {"body": "Final"},
+                },
+            )
+            return first, attached, repeated, updated
+
+    first, attached, repeated, updated = asyncio.run(workflow())
+    assert attached.isError is False
+    assert attached.structuredContent["operation_id"] == repeated.structuredContent["operation_id"]
+    assert attached.structuredContent["revision"] == 2
+    assert attached.structuredContent["attachment_details"][0]["size_bytes"] == len(
+        b"synthetic-xlsx"
+    )
+    assert updated.structuredContent["revision"] == 3
+    assert updated.structuredContent["body"] == "Final"
+    assert gateway.outbox.status(first["operation_id"]).state == OperationState.SUPERSEDED
+
+
+def test_mcp_attachment_length_is_checked_before_base64_decode(monkeypatch):
+    import base64
+
+    import easy_mail.gateway as gateway_module
+
+    monkeypatch.setattr(gateway_module, "MAX_ATTACHMENT_BYTES", 3)
+    called = False
+
+    def forbidden_decode(*_args, **_kwargs):
+        nonlocal called
+        called = True
+        raise AssertionError("decoder must not be called for oversized payload")
+
+    monkeypatch.setattr(base64, "b64decode", forbidden_decode)
+    try:
+        gateway_module._decode_outbound_attachment("large.bin", "application/octet-stream", "A" * 5)
+    except ValueError as exc:
+        assert "encoded size" in str(exc)
+    else:
+        raise AssertionError("oversized attachment was accepted")
+    assert called is False
+
+
+def test_legacy_multi_attachment_aggregate_is_checked_before_decode(monkeypatch):
+    import base64
+
+    import easy_mail.gateway as gateway_module
+
+    monkeypatch.setattr(gateway_module, "MAX_ATTACHMENT_BYTES", 4)
+    monkeypatch.setattr(gateway_module, "MAX_TOTAL_ATTACHMENT_BYTES", 4)
+    called = False
+
+    def forbidden_decode(*_args, **_kwargs):
+        nonlocal called
+        called = True
+        raise AssertionError("decoder must not be called for excessive aggregate bytes")
+
+    monkeypatch.setattr(base64, "b64decode", forbidden_decode)
+    attachments = [
+        {"filename": "one.bin", "data_base64": "YWJj"},
+        {"filename": "two.bin", "data_base64": "ZGVm"},
+    ]
+    try:
+        gateway_module._make_draft(
+            ["recipient@example.test"], "subject", "body", None, None, None, None, None, attachments
+        )
+    except ValueError as exc:
+        assert "combined attachments" in str(exc)
+    else:
+        raise AssertionError("aggregate attachment size was accepted")
+    assert called is False
+
+
+def test_new_mcp_draft_tool_uses_server_configured_sender_and_idempotency(tmp_path):
+    gateway = MailGateway(data_dir=tmp_path, store=MemorySecretStore())
+    gateway.email = "sender@example.test"
+    server = create_server(gateway)
+
+    async def prepare_twice():
+        async with create_connected_server_and_client_session(server) as client:
+            args = {
+                "idempotency_key": "mcp-prepare-1",
+                "to": ["recipient@example.test"],
+                "subject": "Synthetic",
+                "body": "No live send",
+            }
+            first = await client.call_tool("mail_prepare_draft", args)
+            second = await client.call_tool("mail_prepare_draft", args)
+            return first, second
+
+    first, second = asyncio.run(prepare_twice())
+    assert first.isError is False
+    assert second.isError is False
+    first_data = first.structuredContent
+    second_data = second.structuredContent
+    assert first_data["operation_id"] == second_data["operation_id"]
+    assert first_data["from_address"] == "sender@example.test"
+    assert first_data["message_id"]
+    assert gateway.outbox.pending_draft_count == 1

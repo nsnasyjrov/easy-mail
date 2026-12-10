@@ -1,0 +1,20 @@
+{
+  "name": "easy-mail-local-testing",
+  "interface": {
+    "displayName": "Easy Mail Local Testing"
+  },
+  "plugins": [
+    {
+      "name": "easy-mail-local-spike",
+      "source": {
+        "source": "local",
+        "path": "./.agents/plugins/easy-mail-local-spike"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

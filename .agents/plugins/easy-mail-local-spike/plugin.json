@@ -1,0 +1,22 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "easy-mail-local-spike",
+  "version": "0.1.0",
+  "description": "Local synthetic integration probe for Easy Mail MCP over stdio.",
+  "author": {
+    "name": "Easy Mail"
+  },
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Easy Mail Local Spike",
+        "shortDescription": "Local MCP test only",
+        "longDescription": "Starts the existing local Easy Mail MCP process over stdio for synthetic integration testing. SMTP sending remains disabled unless separately enabled and approved through the local CLI.",
+        "developerName": "Easy Mail",
+        "category": "Productivity",
+        "capabilities": [],
+        "defaultPrompt": "Use Easy Mail only with synthetic test content. Do not send or approve email."
+      }
+    }
+  }
+}

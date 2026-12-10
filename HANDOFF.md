@@ -15,6 +15,18 @@
 2. The independent acceptance establishes the synthetic workflow, not authorization for real business records or employer approval.
 3. Merge is not part of this handoff.
 
+## EM-002-A implementation handoff
+
+- **Branch/base:** `codex/em-002-a-local-mcp`, based on accepted EM-003 SHA `deeb96448a5206fe212a4af9ac48e04fb56b550d`; no merge performed.
+- **Implementation:** outbound MCP tools route through OutboxService. From is local configuration. Draft updates and attachment additions create immutable revisions with fresh Message-ID/digest, expected revision checks and durable idempotency. SMTP sends require exact local CLI approval and local enablement.
+- **Recovery and duplicates:** volatile payload is not persisted. Restart makes prepared/confirmed operations terminal `payload_lost`; interrupted send is terminal `unknown`. Unknown blocks all sends until a local owner reconciliation by persisted Message-ID. No old operation is retried. Cancellation is available before send claim only.
+- **Approval review:** CLI shows all material fields and can export the exact attachment bytes for inspection. History is bounded and metadata-only; SMTP positive outcome is named `smtp_accepted`.
+- **Verification:** Windows `scripts/check.py` passed: 93 pytest tests, Ruff and strict MyPy. No live SMTP AUTH or SMTP submission occurred. CI run awaits publishing this branch.
+- **Desktop package:** `.agents/plugins/easy-mail-local-spike` contains a local marketplace manifest and Windows stdio launcher. Run the project virtualenv setup, restart ChatGPT Desktop, select the local marketplace and install `Easy Mail Local Spike`. In a new local chat, list tools and prepare a synthetic draft with a generated XLSX attachment; verify the returned local size/SHA-256 and that state is `prepared`. Do not approve, enable sending, or call `mail_request_send`.
+- **Desktop status:** actual UI install, host invocation, payload transfer and process lifecycle across chat/Desktop restart are **not verified**. The user must perform that manual host step; Python SDK/launcher tests do not count as completion.
+- **Remaining live gates:** distinct `mail:smtp` authorization and `verify-smtp` require separate owner approval; real mail requires separate live acceptance. EM-002-B Tunnel/Site routing is deferred and unverified.
+- **Safety boundary:** no real mail, live SMTP AUTH, corporate attachment, paid resource, Site edit, SMTP token transfer or Easy Finance change. No merge.
+
 ## Next step
 
 EM-003 is ready to close for synthetic staging. Keep the corporate-data gate explicitly open; no merge or real-data import is authorized by this acceptance.

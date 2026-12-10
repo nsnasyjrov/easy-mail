@@ -15,3 +15,11 @@ The current Site is `https://easy-mail-tms-staging.adored-yak-7208.chatgpt.site`
 **Repository synchronization:** `39cd222f1ff35c91893e4ec8bffeefe618bed29f` on `codex/em-003-tms-intelligence`; GitHub Actions [48630596915](https://github.com/nsnasyjrov/easy-mail/actions/runs/48630596915) passed all five jobs (Python 3.12/3.13, Windows, EM-003 D1 on Ubuntu/Windows). The working tree is clean.
 
 See [acceptance matrix](docs/specs/EM-003-acceptance.md) and [handoff](HANDOFF.md) for evidence and remaining gates.
+
+## EM-002 — Secure Outbound Mail
+
+**State: local implementation complete; EM-002-A Desktop acceptance pending.** Branch `codex/em-002-a-local-mcp` is based on accepted EM-003 baseline `deeb96448a5206fe212a4af9ac48e04fb56b550d`. The local MCP adapter calls OutboxService; immutable operation revisions, durable idempotency, exact CLI approval, payload-loss recovery, unknown-result barrier/reconciliation, cancellation and metadata-only history are implemented. The synthetic Windows check passed: 93 tests, Ruff and strict MyPy. CI is pending branch publication.
+
+**Desktop spike:** a repo-local marketplace and stdio launcher are prepared under `.agents/plugins/easy-mail-local-spike`. Current OpenAI docs support local marketplace testing in ChatGPT Desktop and require partner allowlisting only for public desktop-only submissions. No ChatGPT Desktop UI install, actual tool invocation, XLSX transfer, or process lifecycle test has been performed. Current Plus account eligibility therefore remains unverified; this is the remaining integration blocker. SDK tests are not Desktop evidence.
+
+**Safety:** no live SMTP AUTH, real message, corporate attachment, paid resource, Site edit, SMTP token transfer or Easy Finance change occurred. Read the [specification](docs/specs/EM-002-secure-outbound-mail.md), [ADR](docs/adr/0002-em-002-local-desktop-mcp.md), [state model](docs/specs/EM-002-state-model.md), [threat model](docs/security/EM-002-A-threat-model.md), [acceptance matrix](docs/specs/EM-002-acceptance.md) and [implementation plan](docs/superpowers/plans/2026-12-10-em-002-a-local-mcp.md). Live `verify-smtp` and real sending remain separate authorization gates.
