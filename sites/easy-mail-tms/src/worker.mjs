@@ -25,6 +25,12 @@ export default {
       return handleMcp(request, env);
     }
 
+    if (url.pathname === "/") {
+      if (!authenticatedPrincipal(request)) return json({ error: "unauthorized" }, 401);
+      if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
+      return Response.redirect(new URL("/workspace", url), 302);
+    }
+
     if (url.pathname === "/workspace" || url.pathname.startsWith("/api/")) {
       const principal = authenticatedPrincipal(request);
       if (!principal) return json({ error: "unauthorized" }, 401);

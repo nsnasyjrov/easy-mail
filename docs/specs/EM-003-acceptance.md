@@ -11,20 +11,20 @@ Architecture and rationale: [EM-003 design](../superpowers/specs/2026-12-10-em-0
 | 3 | Chat C sees both entries and a 5-hour total | Same owner/date; totals exclude drafts and voided entries | Not started |
 | 4 | Workspace refresh shows the same rows and totals | D1-backed result after browser refresh | Not started |
 | 5 | Editing a confirmed entry resets approval | Version increments; old digest/approval rejected | Passed: local D1 service test |
-| 6 | All clients see updated state; stale write cannot overwrite | Conflict response includes authorized current state | Passed: local concurrency test |
+| 6 | All clients see updated state; stale write cannot overwrite | Conflict response includes authorized current version; stale row/sheet versions leave no content, version or audit mutation | Passed: local D1 mutation guard tests |
 | 7 | Idempotent retry and changed-payload reuse | Same key+digest creates no duplicate; same key+different digest conflicts | Passed: local D1 tests |
 | 8 | Concurrent edits | Optimistic concurrency detects conflict; no lost update | Passed: local D1 test |
 | 9 | Worker restart and Site redeploy | D1 records and applied migrations persist | Partial: service instance persistence passed; Site redeploy unverified |
 | 10 | Next work date | Separate empty sheet; no carry-over | Not started |
-| 11 | XLSX export | Confirmed rows for the selected date only; snapshot version/digest evidence matches; export does not imply finalization | Passed: local Worker/workerd ZIP/OOXML, digest, date and confirmed-only checks |
-| 12 | Draft/unconfirmed entries block finalization | No silent confirmation or inclusion as confirmed | Passed: drafts excluded from XLSX; no MCP finalization tool |
+| 11 | XLSX export | Confirmed rows for selected date; exact legacy TMS 0.5 synthetic OOXML shape, formula, hidden rows/columns, dimensions, styles and Russian fields; digest/version evidence | Passed locally: structural OOXML assertions and confirmed-only tests. Corporate workbook remains unverified. |
+| 12 | Finalization requires reviewed confirmed rows | Finalization transition exists and blocks drafts/unresolved fields | Missing: finalization workflow is not implemented. Draft exclusion from export is not finalization evidence. |
 | 13 | Identity isolation | Unauthenticated and different Site user cannot read/change owner data | Passed locally: missing identity is rejected and owner-scoped queries are tested; Sites identity unverified |
-| 14 | Worker version update | D1 rows persist; migration state remains valid | Not started |
+| 14 | Worker version update | D1 rows persist; migration state remains valid | Local migrations 0001–0004 applied in tests; remote Site/D1 upgrade unverified and not authorized |
 | 15 | MCP cannot approve its own mutation | No confirm/void/finalize MCP tool; Workspace confirmation bound to version/digest | Passed locally: MCP approval call rejected; Workspace challenge binds owner/date/fields/version/digest and expiry |
 | 16 | Synthetic data boundary | No real mail, company history, attachments, task descriptions, templates or production secret in staging/CI/Git | Passed for local fixtures/tests; cloud staging not created |
 | 17 | Resource and billing gate | Sites-created D1 account/billing mapping verified; free plan sufficient before provisioning | Blocked pending verification |
 | 18 | Corporate-data permission gate | Separate employer/data-processing permission documented before any real record enters cloud | Blocked pending permission |
-| 19 | Template-specific export | Authorized/sanitized equivalent template and structural comparison available | Blocked pending template |
+| 19 | Template-specific export | Authorized/sanitized equivalent template and structural comparison available | Passed against synthetic structure extracted from local reference; original corporate HTML/template excluded from Git. Actual employer workbook needs separate authorization. |
 | 20 | Independent private staging acceptance | Actual Site MCP and Workspace calls, D1 persistence, isolation and binary transfer demonstrated | Blocked pending separate cloud cost/deployment approval |
 | 21 | ChatGPT is primary capture surface | Add/update draft from two distinct chats; both use the same owner/date sheet with no chat/session key | Passed locally: distinct simulated MCP clients share owner/date data; actual ChatGPT calls unverified |
 | 22 | MCP mutation summary | Every successful write returns changed-entry hours, date totals, confirmed/draft hours, configured norm, remaining/overage and current Workspace URL | Passed: MCP D1 integration and summary tests |
@@ -34,5 +34,16 @@ Architecture and rationale: [EM-003 design](../superpowers/specs/2026-12-10-em-0
 | 26 | Date export | XLSX contains only confirmed entries from the selected date and records its version/digest | Passed: local Worker/workerd tests |
 | 27 | Date backup restore | Portable backup corruption/oversize/wrong employee is rejected; valid restore creates drafts, not confirmed entries | Passed locally: digest, size, owner scope, duplicate restore and draft-only tests |
 | 28 | Synthetic Lex acceptance fixture | Demo project/task and pre-seeded daily entries are deterministic, explicitly synthetic, and resettable locally | Passed: `fixtures/synthetic.sql`, `db:seed:local`, end-to-end harness test |
+| 29 | D1 mutations are atomic under stale versions and concurrency | Entry, sheet, audit and idempotency state commit together or all roll back | Passed: stale entry/aggregate, same-row concurrency, idempotency replay/reuse tests |
+| 30 | Approval batch is atomic on logical conflict | No entry, sheet, audit or challenge changes after a failed batch | Passed: stale selected row leaves all rows draft; D1 guards now run inside the batch |
+| 31 | Restore is atomic after a storage failure | Injected SQLite failure leaves no restored row, version increment, audit or restore claim | Passed: synthetic abort trigger test |
+| 32 | Reads/export/backup share one D1 snapshot | Sheet version, rows, totals, export hash and backup version are consistent | Passed locally: D1 batch snapshot reads in repository, Workspace, export and backup |
+| 33 | MCP XLSX export is an actual bounded resource | MCP returns XLSX bytes, correct MIME and matching SHA-256, not only a browser URL | Passed locally: decoded MCP resource hash and ZIP signature assertions; ChatGPT consumer behavior unverified |
+| 34 | Legacy settings import | `TMS_settings_export` v1 strict validation, dry-run, visible conflicts, explicit keep/replace | Passed locally: parser, no-write preview, unresolved conflict refusal, explicit decisions |
+| 35 | Workspace editing and TMS reference UX | Manual add/edit/copy, project favorites, project-filtered tasks, unique GT autofill, date/history navigation and polling | Partially passed locally: add/edit/copy, favorites filter, unique auto-fill logic, mismatch notice, date/history, 10s polling; live browser behavior unverified |
+| 36 | Workspace norm configuration | User sets date-specific norm and receives refreshed totals | Passed locally: date exception API/UI and summary test |
+| 37 | Void/finalize/reopen | Workspace-only, audited transitions; finalization blocked by draft rows; stale state transitions are rejected | Passed locally: lifecycle and audit transition test |
+| 38 | KB resolver/mapping corrections | Alias support, project/GT/INC relationships, evidence/counts/confirmed mappings, exact-code and ambiguity behavior, Workspace corrections | Missing: not implemented |
+| 39 | Historical XLSX/ODS import | Bounded dry-run, hash dedupe, revision conflicts and provenance | Missing: not implemented |
 
-No cloud integration, Site access, remote D1 behavior, or live ChatGPT call is claimed by this design document.
+No cloud integration, Site access, remote D1 behavior, or live ChatGPT call is claimed by this acceptance matrix.

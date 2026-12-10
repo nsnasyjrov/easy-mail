@@ -1,6 +1,8 @@
 import WORKSPACE_HTML from "./workspace.html";
-import { canonicalJson, sha256, TmsError } from "./repository.mjs";
+import { appendMutationGuard, canonicalJson, isMutationGuardFailure, sha256, TmsError } from "./repository.mjs";
 import { TmsService } from "./service.mjs";
+import { buildDailySummaryFromTotals } from "./summary.mjs";
+import { applyLegacySettings, previewLegacySettings } from "./legacy-settings.mjs";
 import { createDateBackup, restoreDateBackup } from "./backup.mjs";
 import { exportConfirmedDate, XLSX_TYPE } from "./export.mjs";
 
@@ -109,15 +111,74 @@ function makeService(request, env) {
   return new TmsService(env.DB, { workspaceBaseUrl: new URL(request.url).origin });
 }
 
+async function setEntryVoided(db, ownerId, body) {
+  const now = new Date().toISOString();
+  const operationId = crypto.randomUUID();
+  const digest = await sha256({ action: "entry_voided", ownerId, entryId: body.entry_id, expectedEntryVersion: body.expected_entry_version, expectedTimesheetVersion: body.expected_timesheet_version });
+  const statements = [db.prepare(
+    `UPDATE timesheet_entries SET state = 'voided', version = version + 1, confirmation_digest = NULL, updated_at = ?
+     WHERE id = ? AND owner_id = ? AND timesheet_id = ? AND version = ? AND state IN ('draft','confirmed')
+       AND EXISTS (SELECT 1 FROM daily_timesheets s WHERE s.id = ? AND s.owner_id = ? AND s.employee_id = ? AND s.work_date = ? AND s.version = ? AND s.state = 'open')`,
+  ).bind(now, body.entry_id, ownerId, body.timesheet_id, body.expected_entry_version, body.timesheet_id, ownerId, body.employee_id, body.work_date, body.expected_timesheet_version)];
+  appendMutationGuard(statements, db, `${operationId}-entry`);
+  statements.push(db.prepare(
+    `UPDATE daily_timesheets SET version = version + 1, updated_at = ? WHERE id = ? AND owner_id = ? AND version = ? AND state = 'open'
+     AND EXISTS (SELECT 1 FROM timesheet_entries WHERE id = ? AND owner_id = ? AND state = 'voided' AND version = ?)`,
+  ).bind(now, body.timesheet_id, ownerId, body.expected_timesheet_version, body.entry_id, ownerId, body.expected_entry_version + 1));
+  appendMutationGuard(statements, db, `${operationId}-sheet`);
+  statements.push(db.prepare(
+    `INSERT INTO audit_events(id, owner_id, timesheet_id, entry_id, action, prior_version, new_version, payload_digest, idempotency_key, created_at)
+     VALUES (?, ?, ?, ?, 'entry_voided', ?, ?, ?, ?, ?)`,
+  ).bind(crypto.randomUUID(), ownerId, body.timesheet_id, body.entry_id, body.expected_entry_version, body.expected_entry_version + 1, digest, operationId, now));
+  appendMutationGuard(statements, db, `${operationId}-audit`);
+  try { await db.batch(statements); } catch (error) {
+    if (isMutationGuardFailure(error)) throw new TmsError("version_conflict", "Entry or timesheet changed; refresh before voiding");
+    throw error;
+  }
+  return { timesheet_version: body.expected_timesheet_version + 1 };
+}
+
+async function setTimesheetState(db, ownerId, employeeId, body, nextState) {
+  const now = new Date().toISOString();
+  const operationId = crypto.randomUUID();
+  const action = nextState === "finalized" ? "timesheet_finalized" : "timesheet_reopened";
+  const digest = await sha256({ action, ownerId, employeeId, workDate: body.work_date, timesheetId: body.timesheet_id, expectedVersion: body.expected_timesheet_version });
+  const eligibility = nextState === "finalized"
+    ? `AND EXISTS (SELECT 1 FROM timesheet_entries WHERE owner_id = ? AND timesheet_id = ? AND state = 'confirmed')
+       AND NOT EXISTS (SELECT 1 FROM timesheet_entries WHERE owner_id = ? AND timesheet_id = ? AND state = 'draft')
+       AND NOT EXISTS (SELECT 1 FROM timesheet_entries WHERE owner_id = ? AND timesheet_id = ? AND state IN ('draft','confirmed') AND (trim(task_name) = '' OR trim(work_description) = ''))`
+    : "";
+  const stateArgs = nextState === "finalized"
+    ? [ownerId, body.timesheet_id, ownerId, body.timesheet_id, ownerId, body.timesheet_id]
+    : [];
+  const statement = db.prepare(
+    `UPDATE daily_timesheets SET state = ?, version = version + 1, updated_at = ?
+     WHERE id = ? AND owner_id = ? AND employee_id = ? AND work_date = ? AND state = ? AND version = ? ${eligibility}`,
+  ).bind(nextState, now, body.timesheet_id, ownerId, employeeId, body.work_date, nextState === "finalized" ? "open" : "finalized", body.expected_timesheet_version, ...stateArgs);
+  const statements = [statement];
+  appendMutationGuard(statements, db, `${operationId}-sheet`);
+  statements.push(db.prepare(
+    `INSERT INTO audit_events(id, owner_id, timesheet_id, entry_id, action, prior_version, new_version, payload_digest, idempotency_key, created_at)
+     VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)`,
+  ).bind(crypto.randomUUID(), ownerId, body.timesheet_id, action, body.expected_timesheet_version, body.expected_timesheet_version + 1, digest, operationId, now));
+  appendMutationGuard(statements, db, `${operationId}-audit`);
+  try { await db.batch(statements); } catch (error) {
+    if (isMutationGuardFailure(error)) throw new TmsError("version_conflict_or_blocked", "Timesheet changed or does not meet the requested state transition");
+    throw error;
+  }
+  return { timesheet_version: body.expected_timesheet_version + 1, state: nextState };
+}
+
 async function getWorkspaceState(request, env, ownerId) {
   const date = new URL(request.url).searchParams.get("date");
   if (!date) return errorResponse("work_date_required", 400);
   if (!env.TMS_EMPLOYEE_ID) return errorResponse("not_configured", 503);
   const service = makeService(request, env);
-  const timesheet = await service.ensureTimesheet(ownerId, env.TMS_EMPLOYEE_ID, date);
+  await service.ensureTimesheet(ownerId, env.TMS_EMPLOYEE_ID, date);
+  const snapshot = await service.repository.getTimesheetSnapshot(ownerId, env.TMS_EMPLOYEE_ID, date);
+  const timesheet = { ...snapshot.sheet, entries: snapshot.entries };
   const entries = [];
-  for (const row of timesheet.entries) {
-    const dbRow = await env.DB.prepare("SELECT * FROM timesheet_entries WHERE owner_id = ? AND id = ?").bind(ownerId, row.id).first();
+  for (const dbRow of snapshot.rows) {
     const digest = await sha256(entryPayload(ownerId, env.TMS_EMPLOYEE_ID, date, timesheet.id, dbRow));
     entries.push(mapEntry(dbRow, digest));
   }
@@ -130,7 +191,7 @@ async function getWorkspaceState(request, env, ownerId) {
       version: timesheet.version,
       entries,
     },
-    daily_summary: await service.getDailySummary(ownerId, env.TMS_EMPLOYEE_ID, date),
+    daily_summary: buildDailySummaryFromTotals(snapshot.totals, service.workspaceBaseUrl),
   });
 }
 
@@ -253,7 +314,19 @@ function approvalBatch(db, challenge, nonceDigest, ownerId) {
      WHERE nonce_digest = ? AND owner_id = ? AND used_at IS NULL AND expires_at > ?
        AND (SELECT COUNT(*) FROM audit_events WHERE idempotency_key = ?) = ?`,
   ).bind(now, nonceDigest, ownerId, now, nonceDigest, count);
-  return { selected, statements: [updateEntries, updateSheet, ...audits, useChallenge] };
+  const statements = [];
+  const guardId = crypto.randomUUID();
+  statements.push(updateEntries);
+  appendMutationGuard(statements, db, `${guardId}-entries`, count);
+  statements.push(updateSheet);
+  appendMutationGuard(statements, db, `${guardId}-sheet`);
+  audits.forEach((audit, index) => {
+    statements.push(audit);
+    appendMutationGuard(statements, db, `${guardId}-audit-${index}`);
+  });
+  statements.push(useChallenge);
+  appendMutationGuard(statements, db, `${guardId}-challenge`);
+  return { selected, statements };
 }
 
 async function approveChallenge(request, env, ownerId) {
@@ -268,12 +341,10 @@ async function approveChallenge(request, env, ownerId) {
   if (!challenge || challenge.used_at) return errorResponse("challenge_unavailable", 409);
   if (challenge.expires_at <= now) return errorResponse("challenge_expired", 410);
   const { selected, statements } = approvalBatch(env.DB, challenge, nonceDigest, ownerId);
-  const results = await env.DB.batch(statements);
-  const entryChanges = results[0].meta?.changes ?? 0;
-  const sheetChanges = results[1].meta?.changes ?? 0;
-  const auditChanges = results.slice(2, 2 + selected.length).reduce((sum, item) => sum + (item.meta?.changes ?? 0), 0);
-  const challengeChanges = results.at(-1).meta?.changes ?? 0;
-  if (entryChanges !== selected.length || sheetChanges !== 1 || auditChanges !== selected.length || challengeChanges !== 1) {
+  try {
+    await env.DB.batch(statements);
+  } catch (error) {
+    if (!isMutationGuardFailure(error)) throw error;
     return errorResponse("version_conflict", 409, "One or more entries changed; review the current fields again");
   }
   const service = makeService(request, env);
@@ -296,7 +367,7 @@ export async function handleWorkspaceRequest(request, env, ownerId) {
       const output = await exportConfirmedDate(env.DB, ownerId, env.TMS_EMPLOYEE_ID, date);
       return new Response(output.bytes, { headers: {
         "content-type": XLSX_TYPE,
-        "content-disposition": `attachment; filename="easy-mail-timesheet-${date}.xlsx"`,
+        "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(output.filename)}`,
         "cache-control": "no-store",
         "x-timesheet-sha256": output.outputDigest,
         "x-confirmed-entry-count": String(output.count),
@@ -323,6 +394,103 @@ export async function handleWorkspaceRequest(request, env, ownerId) {
     } catch (error) {
       if (error instanceof TmsError) return errorResponse(error.code, 400, error.message);
       return errorResponse("backup_failed", 500);
+    }
+  }
+  if (request.method === "GET" && url.pathname === "/api/favorites") {
+    const project = url.searchParams.get("project") ?? "";
+    const taskNumber = url.searchParams.get("task") ?? "";
+    const [projects, tasks, matchingTasks] = await env.DB.batch([
+      env.DB.prepare("SELECT project_code AS code, comment FROM tms_favorite_projects WHERE owner_id = ? ORDER BY project_code LIMIT 500").bind(ownerId),
+      env.DB.prepare("SELECT task_number AS number, project_code AS project, comment FROM tms_favorite_tasks WHERE owner_id = ? AND (? = '' OR project_code = ?) ORDER BY task_number LIMIT 500")
+        .bind(ownerId, project, project),
+      env.DB.prepare("SELECT task_number AS number, project_code AS project, comment FROM tms_favorite_tasks WHERE owner_id = ? AND task_number = ? ORDER BY project_code LIMIT 100")
+        .bind(ownerId, taskNumber),
+    ]);
+    return json({ projects: projects.results ?? [], tasks: tasks.results ?? [], matching_tasks: matchingTasks.results ?? [] });
+  }
+  if (request.method === "GET" && url.pathname === "/api/history") {
+    const service = makeService(request, env);
+    return json({ items: await service.getHistory(ownerId, env.TMS_EMPLOYEE_ID, 30) });
+  }
+  if (request.method === "GET" && url.pathname === "/api/calendar") {
+    const date = url.searchParams.get("date");
+    if (!date) return errorResponse("work_date_required", 400);
+    await makeService(request, env).ensureTimesheet(ownerId, env.TMS_EMPLOYEE_ID, date);
+    const weekday = new Date(`${date}T00:00:00.000Z`).getUTCDay();
+    const row = await env.DB.prepare(
+      `SELECT COALESCE((SELECT planned_hundredths FROM calendar_exceptions WHERE owner_id = ? AND employee_id = ? AND work_date = ?),
+                       (SELECT planned_hundredths FROM work_calendars WHERE owner_id = ? AND employee_id = ? AND weekday = ?)) AS planned_hundredths`,
+    ).bind(ownerId, env.TMS_EMPLOYEE_ID, date, ownerId, env.TMS_EMPLOYEE_ID, weekday).first();
+    return json({ work_date: date, planned_hundredths: row?.planned_hundredths ?? null });
+  }
+  if (request.method === "POST" && url.pathname === "/api/calendar") {
+    try {
+      assertWorkspacePost(request);
+      const body = await readJson(request);
+      if (!Number.isInteger(body?.planned_hundredths) || body.planned_hundredths < 0 || body.planned_hundredths > 2400) return errorResponse("invalid_norm", 400);
+      await makeService(request, env).ensureTimesheet(ownerId, env.TMS_EMPLOYEE_ID, body.work_date);
+      await env.DB.prepare(
+        `INSERT INTO calendar_exceptions(owner_id, employee_id, work_date, planned_hundredths) VALUES (?, ?, ?, ?)
+         ON CONFLICT(owner_id, employee_id, work_date) DO UPDATE SET planned_hundredths = excluded.planned_hundredths`,
+      ).bind(ownerId, env.TMS_EMPLOYEE_ID, body.work_date, body.planned_hundredths).run();
+      return json({ work_date: body.work_date, planned_hundredths: body.planned_hundredths });
+    } catch (error) {
+      if (error instanceof TmsError) return errorResponse(error.code, error.code === "csrf_rejected" ? 403 : 400, error.message);
+      return errorResponse("calendar_update_failed", 500);
+    }
+  }
+  if (request.method === "POST" && (url.pathname === "/api/entries" || url.pathname === "/api/entries/update")) {
+    try {
+      assertWorkspacePost(request);
+      const body = await readJson(request);
+      const service = makeService(request, env);
+      const common = {
+        ownerId,
+        employeeId: env.TMS_EMPLOYEE_ID,
+        workDate: body?.work_date,
+        entry: {
+          projectCode: body?.project_code || null,
+          activityTaskCode: body?.activity_task_code || null,
+          clientTaskCode: body?.client_task_code || null,
+          taskName: body?.task_name,
+          workDescription: body?.work_description,
+          durationHundredths: body?.duration_hundredths,
+        },
+        idempotencyKey: body?.idempotency_key,
+      };
+      const result = url.pathname.endsWith("/update")
+        ? await service.updateDraftEntry({ ...common, entryId: body?.entry_id, expectedEntryVersion: body?.expected_entry_version, expectedTimesheetVersion: body?.expected_timesheet_version })
+        : await service.addDraftEntry({ ...common, expectedTimesheetVersion: body?.expected_timesheet_version });
+      return json({ entry: result.entry, daily_summary: result.dailySummary }, 201);
+    } catch (error) {
+      if (error instanceof TmsError) {
+        const status = error.code === "csrf_rejected" ? 403 : error.code === "version_conflict" ? 409 : 400;
+        return errorResponse(error.code, status, error.message);
+      }
+      return errorResponse("entry_save_failed", 500);
+    }
+  }
+  if (request.method === "POST" && ["/api/entries/void", "/api/timesheets/finalize", "/api/timesheets/reopen"].includes(url.pathname)) {
+    try {
+      assertWorkspacePost(request);
+      const body = await readJson(request);
+      if (url.pathname === "/api/entries/void") {
+        if (typeof body?.entry_id !== "string" || typeof body?.timesheet_id !== "string" ||
+            typeof body?.work_date !== "string" || !Number.isInteger(body.expected_entry_version) || body.expected_entry_version < 1 ||
+            !Number.isInteger(body.expected_timesheet_version) || body.expected_timesheet_version < 1) return errorResponse("invalid_selection", 400);
+        await makeService(request, env).ensureTimesheet(ownerId, env.TMS_EMPLOYEE_ID, body.work_date);
+        const result = await setEntryVoided(env.DB, ownerId, { ...body, employee_id: env.TMS_EMPLOYEE_ID });
+        return json({ ...result, daily_summary: await makeService(request, env).getDailySummary(ownerId, env.TMS_EMPLOYEE_ID, body.work_date) });
+      }
+      if (typeof body?.timesheet_id !== "string" || typeof body?.work_date !== "string" ||
+          !Number.isInteger(body.expected_timesheet_version) || body.expected_timesheet_version < 1) return errorResponse("invalid_selection", 400);
+      await makeService(request, env).ensureTimesheet(ownerId, env.TMS_EMPLOYEE_ID, body.work_date);
+      const nextState = url.pathname.endsWith("/finalize") ? "finalized" : "open";
+      const result = await setTimesheetState(env.DB, ownerId, env.TMS_EMPLOYEE_ID, body, nextState);
+      return json({ ...result, daily_summary: await makeService(request, env).getDailySummary(ownerId, env.TMS_EMPLOYEE_ID, body.work_date) });
+    } catch (error) {
+      if (error instanceof TmsError) return errorResponse(error.code, error.code === "csrf_rejected" ? 403 : error.code.startsWith("version_conflict") ? 409 : 400, error.message);
+      return errorResponse("timesheet_action_failed", 500);
     }
   }
   if (request.method === "POST" && url.pathname === "/api/restore") {
@@ -361,6 +529,27 @@ export async function handleWorkspaceRequest(request, env, ownerId) {
     } catch (error) {
       if (error instanceof TmsError) return errorResponse(error.code, error.code === "csrf_rejected" ? 403 : 400, error.message);
       return errorResponse("internal_error", 500);
+    }
+  }
+  if (request.method === "POST" && url.pathname === "/api/settings/import-preview") {
+    try {
+      assertWorkspacePost(request);
+      const body = await readJson(request, MAX_BODY_BYTES);
+      return json(await previewLegacySettings(env.DB, ownerId, body?.settings));
+    } catch (error) {
+      if (error instanceof TmsError) return errorResponse(error.code, error.code === "csrf_rejected" ? 403 : 400, error.message);
+      return errorResponse("settings_import_failed", 500);
+    }
+  }
+  if (request.method === "POST" && url.pathname === "/api/settings/import-apply") {
+    try {
+      assertWorkspacePost(request);
+      const body = await readJson(request, MAX_BODY_BYTES);
+      const result = await applyLegacySettings(env.DB, ownerId, body?.settings, body?.choices);
+      return json(result);
+    } catch (error) {
+      if (error instanceof TmsError) return errorResponse(error.code, error.code === "csrf_rejected" ? 403 : error.code === "settings_changed_retry_preview" ? 409 : 400, error.message);
+      return errorResponse("settings_import_failed", 500);
     }
   }
   return errorResponse("not_found", 404);

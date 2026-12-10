@@ -45,6 +45,7 @@ function identityHeaders(ownerId, extra = {}) {
 
 test("date XLSX contains only confirmed entries and text stays a text cell", async () => {
   const ownerId = `export-${crypto.randomUUID()}`;
+  await db.prepare("INSERT INTO tms_user_settings(owner_id, nickname, theme, updated_at) VALUES (?, 'Synthetic Nick', 'light', 'now')").bind(ownerId).run();
   await addEntry(ownerId, "Confirmed synthetic", "confirmed");
   await addEntry(ownerId, "Draft must be excluded");
   const response = await server.fetch("https://tms.example.test/api/export?date=2026-12-10", {
@@ -55,11 +56,27 @@ test("date XLSX contains only confirmed entries and text stays a text cell", asy
   const contents = unzipStored(new Uint8Array(await response.arrayBuffer()));
   assert.ok(contents.has("[Content_Types].xml"));
   const worksheet = contents.get("xl/worksheets/sheet1.xml");
-  assert.match(contents.get("xl/workbook.xml"), /<sheet name="2026-12-10"/);
-  assert.match(worksheet, /<c r="E2" t="inlineStr"><is><t xml:space="preserve">Confirmed synthetic<\/t>/);
-  assert.match(worksheet, /<c r="F2" t="inlineStr"><is><t xml:space="preserve">Синтетическое описание =1\+1<\/t>/);
+  assert.match(contents.get("xl/workbook.xml"), /<sheet name="TMS"/);
+  assert.match(contents.get("xl/workbook.xml"), /<calcPr calcMode="auto"\/>/);
+  assert.match(worksheet, /<c r="C3"[^>]*>.*РЕГИСТРАЦИЯ ВРЕМЕНИ ПО ПРОЕКТУ/);
+  assert.match(worksheet, /<c r="H10" s="2"><f>SUM\(H12:H12\)<\/f><v>0<\/v><\/c>/);
+  assert.match(worksheet, /<row r="4"[^>]*hidden="1"/);
+  assert.match(worksheet, /<row r="6"[^>]*hidden="1"/);
+  assert.match(worksheet, /<row r="7"[^>]*hidden="1"/);
+  assert.match(worksheet, /<cols>.*<col min="1" max="1"[^>]*hidden="1".*<col min="2" max="2"[^>]*hidden="1"/);
+  assert.match(worksheet, /Код проекта/);
+  assert.match(worksheet, /Задача клиента/);
+  assert.match(worksheet, /<c r="C12"[^>]*>.*DEMO-ALPHA/);
+  assert.match(worksheet, /<c r="D12"[^>]*>.*10\.12\.2026/);
+  assert.match(worksheet, /<c r="E12"[^>]*>.*Синтетическое описание =1\+1/);
+  assert.match(worksheet, /<c r="F12"[^>]*>.*GT-SYN-101/);
+  assert.match(worksheet, /<c r="H12" s="2"><v>1\.75<\/v>/);
+  assert.match(worksheet, /<c r="I12"[^>]*>.*Synthetic Nick/);
   assert.doesNotMatch(worksheet, /Draft must be excluded/);
+  assert.ok(contents.has("xl/styles.xml"));
+  assert.match(contents.get("xl/styles.xml"), /FFCCFFCC/);
   assert.ok(response.headers.get("x-timesheet-sha256"));
+  assert.match(decodeURIComponent(response.headers.get("content-disposition")), /TMS Synthetic Nick 10\.12\.2026\.xlsx/);
 });
 
 function unzipStored(bytes) {
@@ -139,4 +156,28 @@ test("backup rejects changed contents, wrong owner and oversized input before in
   assert.equal(oversized.status, 413);
   const count = await db.prepare("SELECT COUNT(*) AS count FROM timesheet_entries WHERE owner_id = ?").bind(ownerId).first();
   assert.equal(count.count, 1);
+});
+
+test("restore failure after claim and version update leaves no partial restore or consumed claim", async () => {
+  const ownerId = `backup-rollback-${crypto.randomUUID()}`;
+  const original = await addEntry(ownerId, "Rollback source", "confirmed");
+  const backup = await (await server.fetch("https://tms.example.test/api/backup?date=2026-12-10", { headers: identityHeaders(ownerId) })).json();
+  await db.prepare(`CREATE TRIGGER synthetic_restore_failure BEFORE INSERT ON audit_events
+    WHEN NEW.action = 'entry_restored_as_draft' BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END`).run();
+  try {
+    const response = await server.fetch("https://tms.example.test/api/restore", {
+      method: "POST",
+      headers: identityHeaders(ownerId, { "content-type": "application/json", origin: "https://tms.example.test", "x-easy-mail-workspace": "1" }),
+      body: JSON.stringify({ backup }),
+    });
+    assert.equal(response.status, 500);
+    const sheet = await db.prepare("SELECT version FROM daily_timesheets WHERE id = ?").bind(original.timesheetId).first();
+    const entries = await db.prepare("SELECT COUNT(*) AS count FROM timesheet_entries WHERE owner_id = ? AND timesheet_id = ?").bind(ownerId, original.timesheetId).first();
+    const claim = await db.prepare("SELECT COUNT(*) AS count FROM backup_restore_claims WHERE owner_id = ?").bind(ownerId).first();
+    assert.equal(sheet.version, 2);
+    assert.equal(entries.count, 1);
+    assert.equal(claim.count, 0);
+  } finally {
+    await db.prepare("DROP TRIGGER synthetic_restore_failure").run();
+  }
 });

@@ -1,6 +1,7 @@
 import { TmsError } from "./repository.mjs";
 import { TmsService } from "./service.mjs";
 import { createDateBackup } from "./backup.mjs";
+import { digestBytes, exportConfirmedDate, XLSX_TYPE } from "./export.mjs";
 
 const PROTOCOL_VERSION = "2026-07-28";
 const MAX_BODY_BYTES = 32 * 1024;
@@ -59,10 +60,22 @@ function response(id, result) {
   return Response.json({ jsonrpc: "2.0", id, result }, { headers: { "cache-control": "no-store" } });
 }
 
-function toolResult(id, value) {
+function toolResult(id, value, isError = false) {
+  if (value?.mcpResource) {
+    const resource = value.mcpResource;
+    return response(id, {
+      content: [{ type: "resource", resource: {
+        uri: resource.uri,
+        mimeType: resource.mimeType,
+        blob: resource.blob,
+      } }],
+      structuredContent: value.structuredContent,
+    });
+  }
   return response(id, {
     content: [{ type: "text", text: JSON.stringify(value) }],
     structuredContent: value,
+    ...(isError ? { isError: true } : {}),
   });
 }
 
@@ -199,10 +212,19 @@ async function callTool(name, args, request, env) {
     }
     case "tms_export_confirmed_date": {
       await service.ensureTimesheet(ownerId, employeeId, date);
+      const output = await exportConfirmedDate(env.DB, ownerId, employeeId, date);
+      const hash = output.outputDigest ?? await digestBytes(output.bytes);
+      let binary = "";
+      for (let offset = 0; offset < output.bytes.length; offset += 0x8000) {
+        binary += String.fromCharCode(...output.bytes.subarray(offset, offset + 0x8000));
+      }
       return {
-        work_date: date,
-        download_url: `${new URL(request.url).origin}/api/export?date=${encodeURIComponent(date)}`,
-        confirmed_entry_count: (await service.getTimesheet(ownerId, employeeId, date)).entries.filter((entry) => entry.state === "confirmed").length,
+        mcpResource: {
+          uri: `urn:easy-mail-tms:xlsx:${date}:${hash}`,
+          mimeType: XLSX_TYPE,
+          blob: btoa(binary),
+        },
+        structuredContent: { work_date: date, confirmed_entry_count: output.count, sha256: hash, mime_type: XLSX_TYPE },
       };
     }
     case "tms_download_backup":
@@ -246,13 +268,17 @@ export async function handleMcp(request, env) {
   const name = message.params?.name;
   const args = message.params?.arguments ?? {};
   const invalid = validateArgs(name, args);
-  if (invalid) return toolResult(id, { error: invalid, isError: true });
+  if (invalid) return toolResult(id, { error: {
+    code: invalid === "unknown_tool" ? "unknown_tool" : "invalid_arguments",
+    message: invalid,
+  } }, true);
   try {
     return toolResult(id, await callTool(name, args, request, env));
   } catch (error) {
     const code = error instanceof TmsError ? error.code : "internal_error";
     const message = error instanceof TmsError ? error.message : "Request could not be completed";
-    return toolResult(id, { error: { code, message }, isError: true });
+    const details = error instanceof TmsError ? error.details : {};
+    return toolResult(id, { error: { code, message, ...(Object.keys(details).length ? { details } : {}) } }, true);
   }
 }
 

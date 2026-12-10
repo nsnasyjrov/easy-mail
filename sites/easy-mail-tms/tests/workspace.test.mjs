@@ -154,6 +154,114 @@ test("Workspace page is private, not cacheable, and serves the review panel", as
   const html = await response.text();
   assert.match(html, /Согласовать выбранные/);
   assert.match(html, /setInterval\(refresh, 10_000\)/);
+  assert.match(html, /addEventListener\("submit"/);
+  assert.match(html, /dataset\.field/);
+  assert.doesNotMatch(html, /\.innerHTML\s*=/);
+  assert.doesNotMatch(html, /onclick=/i);
+});
+
+test("Workspace can add, edit and copy rows without losing optimistic concurrency", async () => {
+  const ownerId = `workspace-manual-${crypto.randomUUID()}`;
+  const headers = identityHeaders(ownerId, { origin: "https://tms.example.test", "x-easy-mail-workspace": "1" });
+  const added = await server.fetch("https://tms.example.test/api/entries", {
+    method: "POST", headers,
+    body: JSON.stringify({
+      work_date: "2026-12-10", expected_timesheet_version: 1, idempotency_key: crypto.randomUUID(),
+      project_code: "DEMO-ALPHA", activity_task_code: "GT-SYN-101", client_task_code: "INC-SYN-901",
+      task_name: "Manual row", work_description: "Added in Workspace", duration_hundredths: 125,
+    }),
+  });
+  assert.equal(added.status, 201);
+  const initial = await added.json();
+  const updated = await server.fetch("https://tms.example.test/api/entries/update", {
+    method: "POST", headers,
+    body: JSON.stringify({
+      work_date: "2026-12-10", entry_id: initial.entry.id, expected_entry_version: 1,
+      expected_timesheet_version: 2, idempotency_key: crypto.randomUUID(),
+      project_code: "DEMO-ALPHA", activity_task_code: "GT-SYN-101", client_task_code: null,
+      task_name: "Edited row", work_description: "Edited in Workspace", duration_hundredths: 175,
+    }),
+  });
+  assert.equal(updated.status, 201);
+  const edited = await updated.json();
+  assert.equal(edited.entry.version, 2);
+  assert.equal(edited.entry.state, "draft");
+  assert.equal(edited.daily_summary.draft_hours, 1.75);
+  const stale = await server.fetch("https://tms.example.test/api/entries/update", {
+    method: "POST", headers,
+    body: JSON.stringify({
+      work_date: "2026-12-10", entry_id: initial.entry.id, expected_entry_version: 1,
+      expected_timesheet_version: 3, idempotency_key: crypto.randomUUID(),
+      task_name: "Stale", work_description: "Must not be saved", duration_hundredths: 100,
+    }),
+  });
+  assert.equal(stale.status, 409);
+  const copy = await server.fetch("https://tms.example.test/api/entries", {
+    method: "POST", headers,
+    body: JSON.stringify({
+      work_date: "2026-12-10", expected_timesheet_version: 3, idempotency_key: crypto.randomUUID(),
+      project_code: edited.entry.projectCode, activity_task_code: edited.entry.activityTaskCode,
+      client_task_code: edited.entry.clientTaskCode, task_name: edited.entry.taskName,
+      work_description: edited.entry.workDescription, duration_hundredths: edited.entry.durationHundredths,
+    }),
+  });
+  assert.equal(copy.status, 201);
+  const state = await (await server.fetch("https://tms.example.test/api/timesheets?date=2026-12-10", { headers })).json();
+  assert.equal(state.timesheet.entries.length, 2);
+});
+
+test("favorite task list filters by project and provides the unambiguous mapping set", async () => {
+  const ownerId = `workspace-favorites-${crypto.randomUUID()}`;
+  await db.prepare("INSERT INTO tms_favorite_projects(owner_id, project_code, comment) VALUES (?, 'DEMO-A', 'Alpha')").bind(ownerId).run();
+  await db.prepare("INSERT INTO tms_favorite_tasks(owner_id, task_number, project_code, comment) VALUES (?, 'GT-A', 'DEMO-A', 'One')").bind(ownerId).run();
+  await db.prepare("INSERT INTO tms_favorite_tasks(owner_id, task_number, project_code, comment) VALUES (?, 'GT-B', 'DEMO-B', 'Other')").bind(ownerId).run();
+  const filtered = await server.fetch("https://tms.example.test/api/favorites?project=DEMO-A", { headers: { "oai-authenticated-user-id": ownerId } });
+  const result = await filtered.json();
+  assert.deepEqual(result.projects.map((item) => item.code), ["DEMO-A"]);
+  assert.deepEqual(result.tasks.map((item) => item.number), ["GT-A"]);
+});
+
+test("Workspace stores a date-specific work norm and returns it in the daily summary", async () => {
+  const ownerId = `workspace-calendar-${crypto.randomUUID()}`;
+  const headers = identityHeaders(ownerId, { origin: "https://tms.example.test", "x-easy-mail-workspace": "1" });
+  const saved = await server.fetch("https://tms.example.test/api/calendar", {
+    method: "POST", headers, body: JSON.stringify({ work_date: "2026-12-10", planned_hundredths: 750 }),
+  });
+  assert.equal(saved.status, 200);
+  const workspace = await server.fetch("https://tms.example.test/api/timesheets?date=2026-12-10", { headers });
+  assert.equal((await workspace.json()).daily_summary.daily_norm_hours, 7.5);
+});
+
+test("void, finalize and reopen are audited Workspace-only state transitions", async () => {
+  const ownerId = `workspace-lifecycle-${crypto.randomUUID()}`;
+  const draft = await addDraft(ownerId, "2026-12-10", 1, "Lifecycle row");
+  const headers = identityHeaders(ownerId, { origin: "https://tms.example.test", "x-easy-mail-workspace": "1" });
+  const finalize = (version) => server.fetch("https://tms.example.test/api/timesheets/finalize", {
+    method: "POST", headers, body: JSON.stringify({ work_date: "2026-12-10", timesheet_id: draft.entry.timesheetId, expected_timesheet_version: version }),
+  });
+  assert.equal((await finalize(2)).status, 409);
+  const state = await (await server.fetch("https://tms.example.test/api/timesheets?date=2026-12-10", { headers: { "oai-authenticated-user-id": ownerId } })).json();
+  const entry = state.timesheet.entries[0];
+  const approvalChallenge = await challenge(ownerId, "2026-12-10", state.timesheet.version, [{ entryId: entry.id, version: entry.version, digest: entry.payloadDigest }]);
+  assert.equal((await approve(ownerId, approvalChallenge.body.token)).response.status, 200);
+  const finalized = await finalize(3);
+  assert.equal(finalized.status, 200);
+  assert.equal((await finalized.json()).state, "finalized");
+  const reopened = await server.fetch("https://tms.example.test/api/timesheets/reopen", {
+    method: "POST", headers, body: JSON.stringify({ work_date: "2026-12-10", timesheet_id: draft.entry.timesheetId, expected_timesheet_version: 4 }),
+  });
+  assert.equal((await reopened.json()).state, "open");
+  const voided = await server.fetch("https://tms.example.test/api/entries/void", {
+    method: "POST", headers,
+    body: JSON.stringify({ work_date: "2026-12-10", timesheet_id: draft.entry.timesheetId, entry_id: draft.entry.id, expected_entry_version: 2, expected_timesheet_version: 5 }),
+  });
+  assert.equal(voided.status, 200);
+  const saved = await db.prepare("SELECT state FROM timesheet_entries WHERE id = ?").bind(draft.entry.id).first();
+  const actions = await db.prepare("SELECT action FROM audit_events WHERE owner_id = ? ORDER BY created_at, id").bind(ownerId).all();
+  assert.equal(saved.state, "voided");
+  assert.ok(actions.results.some((item) => item.action === "timesheet_finalized"));
+  assert.ok(actions.results.some((item) => item.action === "timesheet_reopened"));
+  assert.ok(actions.results.some((item) => item.action === "entry_voided"));
 });
 
 test("a valid batch approval confirms every selected row in one timesheet version", async () => {

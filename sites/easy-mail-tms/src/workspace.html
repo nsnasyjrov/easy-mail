@@ -23,6 +23,8 @@
     .actions { display: flex; gap: .5rem; flex-wrap: wrap; margin: 1rem 0; }
     .status { min-height: 1.5em; }
     .muted { opacity: .72; }
+    .entry-edit { width: 100%; min-width: 7rem; box-sizing: border-box; font: inherit; }
+    textarea.entry-edit { min-height: 3.2rem; }
     @media (max-width: 640px) { main { padding: .9rem; } }
   </style>
 </head>
@@ -30,6 +32,8 @@
   <main>
     <header>
       <div><h1>Ежедневный табель</h1><div id="date-label" class="muted"></div></div>
+      <label>Дата <input id="work-date" type="date"><button id="open-date" type="button">Открыть</button></label>
+      <label>История <select id="history-dates"><option value="">Выберите дату</option></select></label>
       <button id="refresh" type="button">Обновить</button>
     </header>
     <section class="totals" aria-label="Сводка">
@@ -39,12 +43,39 @@
       <div class="total">Норма<strong id="norm">—</strong></div>
       <div class="total">Остаток<strong id="remaining">—</strong></div>
     </section>
+    <form id="norm-form" class="actions">
+      <label>Дневная норма, часов <input id="daily-norm" type="number" min="0" max="24" step="0.01"></label>
+      <button type="submit">Сохранить норму на дату</button>
+    </form>
     <div class="actions">
       <button id="approve-selected" type="button" disabled>Согласовать выбранные</button>
+      <button id="finalize" type="button" hidden>Завершить день</button>
+      <button id="reopen" type="button" hidden>Переоткрыть день</button>
       <button id="export" type="button">Экспорт согласованных</button>
       <button id="backup" type="button">Скачать резервную копию</button>
       <label>Восстановить копию <input id="restore-file" type="file" accept="application/json,.json"></label>
     </div>
+    <details id="add-entry-panel">
+      <summary>Добавить строку</summary>
+      <form id="add-entry" class="actions">
+        <input id="new-project" class="entry-edit" list="favorite-projects" maxlength="100" placeholder="Код проекта" aria-label="Код проекта"><datalist id="favorite-projects"></datalist>
+        <input id="new-gt" class="entry-edit" list="favorite-tasks" maxlength="100" placeholder="GT" aria-label="GT"><datalist id="favorite-tasks"></datalist>
+        <input id="new-inc" class="entry-edit" maxlength="100" placeholder="INC / задача клиента" aria-label="INC / задача клиента">
+        <input id="new-task" class="entry-edit" maxlength="5000" placeholder="Задача" aria-label="Задача" required>
+        <textarea id="new-description" class="entry-edit" maxlength="5000" placeholder="Описание работы" aria-label="Описание работы" required></textarea>
+        <input id="new-hours" class="entry-edit" type="number" min="0.01" max="24" step="0.01" placeholder="Часы" aria-label="Часы" required>
+        <button type="submit">Добавить как черновик</button>
+      </form>
+    </details>
+    <details>
+      <summary>Импорт настроек TMS 0.5</summary>
+      <div class="actions">
+        <input id="settings-file" type="file" accept="application/json,.json">
+        <button id="settings-preview" type="button">Проверить без изменений</button>
+        <button id="settings-apply" type="button" hidden>Применить выбранные решения</button>
+      </div>
+      <div id="settings-preview-result" aria-live="polite"></div>
+    </details>
     <p id="selection-summary" class="muted" aria-live="polite"></p>
     <p id="status" class="status" role="status" aria-live="polite">Загрузка…</p>
     <div class="table-wrap">
@@ -61,7 +92,17 @@
       const stateLabel = (state) => ({ draft: "Черновик", confirmed: "Согласовано", voided: "Аннулировано" }[state] || "Неизвестно");
       let state = null;
       let busy = false;
+      let pendingSettings = null;
       byId("date-label").textContent = date;
+      byId("work-date").value = date;
+
+      function renderSummary(summary) {
+        byId("added").textContent = `${summary.added_hours.toFixed(2)} ч`;
+        byId("confirmed").textContent = `${summary.confirmed_hours.toFixed(2)} ч`;
+        byId("draft").textContent = `${summary.draft_hours.toFixed(2)} ч`;
+        byId("norm").textContent = summary.daily_norm_hours == null ? "Не настроена" : `${summary.daily_norm_hours.toFixed(2)} ч`;
+        byId("remaining").textContent = summary.remaining_to_norm_hours == null ? "—" : `${summary.remaining_to_norm_hours.toFixed(2)} ч`;
+      }
 
       function putText(parent, tag, value, className = "") {
         const node = document.createElement(tag);
@@ -73,43 +114,79 @@
 
       function render() {
         if (!state) return;
-        const summary = state.daily_summary;
-        byId("added").textContent = `${summary.added_hours.toFixed(2)} ч`;
-        byId("confirmed").textContent = `${summary.confirmed_hours.toFixed(2)} ч`;
-        byId("draft").textContent = `${summary.draft_hours.toFixed(2)} ч`;
-        byId("norm").textContent = summary.daily_norm_hours == null ? "Не настроена" : `${summary.daily_norm_hours.toFixed(2)} ч`;
-        byId("remaining").textContent = summary.remaining_to_norm_hours == null ? "—" : `${summary.remaining_to_norm_hours.toFixed(2)} ч`;
+        const selectedBefore = new Map([...document.querySelectorAll("#entries input[type=checkbox]:checked")].map((node) => [node.dataset.entryId, { version: node.dataset.version, digest: node.dataset.digest }]));
+        renderSummary(state.daily_summary);
+        const isOpen = state.timesheet.state === "open";
+        byId("add-entry-panel").hidden = !isOpen;
+        byId("finalize").hidden = !isOpen;
+        byId("reopen").hidden = isOpen;
+        byId("finalize").disabled = state.timesheet.entries.some((entry) => entry.state === "draft") || !state.timesheet.entries.some((entry) => entry.state === "confirmed");
         const body = byId("entries");
         body.replaceChildren();
         for (const entry of state.timesheet.entries) {
           const row = document.createElement("tr");
           const selector = document.createElement("td");
-          if (entry.state === "draft") {
+          if (entry.state === "draft" && isOpen) {
             const checkbox = document.createElement("input");
             checkbox.type = "checkbox";
             checkbox.setAttribute("aria-label", `Выбрать ${entry.taskName}`);
             checkbox.dataset.entryId = entry.id;
             checkbox.dataset.version = String(entry.version);
             checkbox.dataset.digest = entry.payloadDigest;
+            const prior = selectedBefore.get(entry.id);
+            checkbox.checked = Boolean(prior && prior.version === String(entry.version) && prior.digest === entry.payloadDigest);
             checkbox.addEventListener("change", updateSelection);
             selector.append(checkbox);
           } else putText(selector, "span", "—");
           row.append(selector);
-          putText(row, "td", entry.projectCode);
-          putText(row, "td", entry.activityTaskCode);
-          putText(row, "td", entry.clientTaskCode);
-          putText(row, "td", entry.taskName);
-          putText(row, "td", entry.workDescription, "description");
-          putText(row, "td", (entry.durationHundredths / 100).toFixed(2));
+          if (entry.state === "draft" && isOpen) {
+            const values = [entry.projectCode, entry.activityTaskCode, entry.clientTaskCode, entry.taskName, entry.workDescription, (entry.durationHundredths / 100).toFixed(2)];
+            const fields = ["project_code", "activity_task_code", "client_task_code", "task_name", "work_description", "hours"];
+            values.forEach((value, index) => {
+              const cell = document.createElement("td");
+              const editor = document.createElement(index === 4 ? "textarea" : "input");
+              editor.className = "entry-edit";
+              editor.value = value ?? "";
+              editor.dataset.field = fields[index];
+              if (index === 0 || index === 1) editor.addEventListener("change", () => checkTaskProjectMismatch(row));
+              cell.append(editor);
+              row.append(cell);
+            });
+          } else {
+            putText(row, "td", entry.projectCode);
+            putText(row, "td", entry.activityTaskCode);
+            putText(row, "td", entry.clientTaskCode);
+            putText(row, "td", entry.taskName);
+            putText(row, "td", entry.workDescription, "description");
+            putText(row, "td", (entry.durationHundredths / 100).toFixed(2));
+          }
           putText(row, "td", stateLabel(entry.state));
           const action = document.createElement("td");
           if (entry.state === "draft") {
+            const save = document.createElement("button");
+            save.type = "button";
+            save.textContent = "Сохранить";
+            save.addEventListener("click", () => saveEntry(row, entry));
+            action.append(save);
+            const copy = document.createElement("button");
+            copy.type = "button";
+            copy.textContent = "Копировать";
+            copy.addEventListener("click", () => copyEntry(entry));
+            action.append(copy);
             const button = document.createElement("button");
             button.type = "button";
             button.textContent = "Согласовать";
             button.addEventListener("click", () => approveEntries([entry]));
             action.append(button);
-          } else putText(action, "span", "—");
+          }
+          if (isOpen && ["draft", "confirmed"].includes(entry.state)) {
+            const voidButton = document.createElement("button");
+            voidButton.type = "button";
+            voidButton.textContent = "Аннулировать";
+            voidButton.addEventListener("click", () => voidEntry(entry));
+            action.append(voidButton);
+          }
+          if (!action.childElementCount) putText(action, "span", "—");
           row.append(action);
           body.append(row);
         }
@@ -131,9 +208,12 @@
           const response = await fetch(`/api/timesheets?date=${encodeURIComponent(date)}`, { cache: "no-store" });
           if (!response.ok) throw new Error("Не удалось обновить табель");
           const next = await response.json();
-          if (!state || next.timesheet.version >= state.timesheet.version) {
+          if (!state || next.timesheet.version > state.timesheet.version) {
             state = next;
             render();
+          } else if (next.timesheet.version === state.timesheet.version) {
+            state = next;
+            renderSummary(state.daily_summary);
           }
           byId("status").textContent = `Версия ${state.timesheet.version}; автообновление каждые 10 секунд`;
         } catch (error) {
@@ -171,6 +251,177 @@
           if (refreshAfter) await refresh();
         }
       }
+
+      async function voidEntry(entry) {
+        const summary = `${entry.projectCode || "—"} / ${entry.activityTaskCode || "—"} / ${entry.taskName} / ${(entry.durationHundredths / 100).toFixed(2)} ч`;
+        await runTimesheetAction("/api/entries/void", {
+          work_date: date, timesheet_id: state.timesheet.id, entry_id: entry.id,
+          expected_entry_version: entry.version, expected_timesheet_version: state.timesheet.version,
+        }, `Аннулировать выбранную запись?\n${summary}\n${entry.workDescription}`);
+      }
+
+      async function runTimesheetAction(path, body, confirmation = null) {
+        if (!confirm(confirmation || (path.endsWith("finalize") ? "Завершить табель этой даты? Черновики блокируют действие." : path.endsWith("reopen") ? "Переоткрыть завершённый табель?" : "Подтвердите действие."))) return;
+        const response = await fetch(path, { method: "POST", headers: { "content-type": "application/json", "x-easy-mail-workspace": "1" }, body: JSON.stringify(body) });
+        const result = await response.json();
+        if (!response.ok) { byId("status").textContent = result.error?.message || "Действие не выполнено"; return; }
+        byId("status").textContent = result.state === "finalized" ? "Табель завершён" : result.state === "open" ? "Табель переоткрыт" : "Запись аннулирована";
+        await refresh();
+      }
+
+      async function saveEntry(row, entry) {
+        const values = Object.fromEntries([...row.querySelectorAll("[data-field]")].map((node) => [node.dataset.field, node.value]));
+        await saveDraft("/api/entries/update", {
+          work_date: date, entry_id: entry.id, expected_entry_version: entry.version,
+          expected_timesheet_version: state.timesheet.version, idempotency_key: crypto.randomUUID(),
+          project_code: values.project_code || null, activity_task_code: values.activity_task_code || null,
+          client_task_code: values.client_task_code || null, task_name: values.task_name,
+          work_description: values.work_description, duration_hundredths: Math.round(Number(values.hours) * 100),
+        });
+      }
+
+      async function copyEntry(entry) {
+        await saveDraft("/api/entries", {
+          work_date: date, expected_timesheet_version: state.timesheet.version, idempotency_key: crypto.randomUUID(),
+          project_code: entry.projectCode, activity_task_code: entry.activityTaskCode, client_task_code: entry.clientTaskCode,
+          task_name: entry.taskName, work_description: entry.workDescription, duration_hundredths: entry.durationHundredths,
+        });
+      }
+
+      async function saveDraft(path, body) {
+        if (busy) return;
+        busy = true;
+        try {
+          const response = await fetch(path, { method: "POST", headers: { "content-type": "application/json", "x-easy-mail-workspace": "1" }, body: JSON.stringify(body) });
+          const result = await response.json();
+          if (!response.ok) throw new Error(result.error?.message || "Черновик не сохранён");
+          byId("status").textContent = "Черновик сохранён";
+        } catch (error) {
+          byId("status").textContent = error.message || "Черновик не сохранён";
+        } finally {
+          busy = false;
+          await refresh();
+        }
+      }
+
+      async function refreshFavorites(project = "", task = "") {
+        const response = await fetch(`/api/favorites?project=${encodeURIComponent(project)}&task=${encodeURIComponent(task)}`, { cache: "no-store" });
+        if (!response.ok) return;
+        const result = await response.json();
+        const projects = byId("favorite-projects");
+        projects.replaceChildren();
+        for (const item of result.projects) {
+          const option = document.createElement("option");
+          option.value = item.code;
+          option.label = item.comment;
+          projects.append(option);
+        }
+        const tasks = byId("favorite-tasks");
+        tasks.replaceChildren();
+        for (const item of result.tasks) {
+          const option = document.createElement("option");
+          option.value = item.number;
+          option.label = `${item.project || "—"} ${item.comment}`;
+          tasks.append(option);
+        }
+        if (project && result.tasks.length === 1 && !byId("new-gt").value) byId("new-gt").value = result.tasks[0].number;
+        const boundProjects = [...new Set(result.matching_tasks.map((item) => item.project).filter(Boolean))];
+        const mismatch = project && task && boundProjects.length === 1 && boundProjects[0].toLowerCase() !== project.toLowerCase();
+        for (const id of ["new-project", "new-gt"]) {
+          byId(id).title = mismatch ? `Задача ${task} в избранном привязана к проекту ${boundProjects[0]}` : "";
+          byId(id).setAttribute("aria-invalid", mismatch ? "true" : "false");
+        }
+        if (mismatch) byId("status").textContent = `GT ${task} связан с проектом ${boundProjects[0]}, а указан ${project}`;
+      }
+
+      async function loadHistory() {
+        const response = await fetch("/api/history", { cache: "no-store" });
+        if (!response.ok) return;
+        const result = await response.json();
+        const select = byId("history-dates");
+        select.replaceChildren();
+        const placeholder = document.createElement("option"); placeholder.value = ""; placeholder.textContent = "Выберите дату"; select.append(placeholder);
+        for (const item of result.items) {
+          const option = document.createElement("option"); option.value = item.work_date; option.textContent = `${item.work_date} · ${item.state} · v${item.version}`; select.append(option);
+        }
+      }
+
+      async function loadNorm() {
+        const response = await fetch(`/api/calendar?date=${encodeURIComponent(date)}`, { cache: "no-store" });
+        if (!response.ok) return;
+        const result = await response.json();
+        byId("daily-norm").value = result.planned_hundredths == null ? "" : (result.planned_hundredths / 100).toFixed(2);
+      }
+
+      async function checkTaskProjectMismatch(row) {
+        const project = row.querySelector('[data-field="project_code"]')?.value.trim() || "";
+        const task = row.querySelector('[data-field="activity_task_code"]')?.value.trim() || "";
+        const response = await fetch(`/api/favorites?project=${encodeURIComponent(project)}&task=${encodeURIComponent(task)}`, { cache: "no-store" });
+        if (!response.ok) return;
+        const result = await response.json();
+        const boundProjects = [...new Set(result.matching_tasks.map((item) => item.project).filter(Boolean))];
+        const mismatch = project && task && boundProjects.length === 1 && boundProjects[0].toLowerCase() !== project.toLowerCase();
+        for (const field of ["project_code", "activity_task_code"]) {
+          const input = row.querySelector(`[data-field="${field}"]`);
+          input.title = mismatch ? `Задача ${task} привязана к проекту ${boundProjects[0]}` : "";
+          input.setAttribute("aria-invalid", mismatch ? "true" : "false");
+        }
+      }
+
+      function settingsPost(path, body) {
+        return fetch(path, { method: "POST", headers: { "content-type": "application/json", "x-easy-mail-workspace": "1" }, body: JSON.stringify(body) });
+      }
+
+      byId("settings-preview").addEventListener("click", async () => {
+        const file = byId("settings-file").files?.[0];
+        if (!file) { byId("settings-preview-result").textContent = "Выберите JSON-файл настроек."; return; }
+        if (file.size > 500_000) { byId("settings-preview-result").textContent = "Файл превышает лимит 500 КБ."; return; }
+        try {
+          pendingSettings = JSON.parse(await file.text());
+          const response = await settingsPost("/api/settings/import-preview", { settings: pendingSettings });
+          const result = await response.json();
+          if (!response.ok) throw new Error(result.error?.message || "Проверка импорта не выполнена");
+          const container = byId("settings-preview-result");
+          container.replaceChildren();
+          putText(container, "p", `Проектов: ${result.counts.favorites}; задач: ${result.counts.tasks}; конфликтов: ${result.counts.conflicts}. Ничего ещё не изменено.`);
+          for (const conflict of result.conflicts) {
+            const label = document.createElement("label");
+            label.textContent = `${conflict.kind} ${conflict.key}: текущее ${JSON.stringify(conflict.current)}; импортируемое ${JSON.stringify(conflict.incoming)}. `;
+            const choice = document.createElement("select");
+            choice.dataset.kind = conflict.kind;
+            choice.dataset.key = conflict.key;
+            for (const [value, title] of [["keep", "Оставить текущее"], ["replace", "Заменить импортируемым"]]) {
+              const option = document.createElement("option"); option.value = value; option.textContent = title; choice.append(option);
+            }
+            label.append(choice); container.append(label, document.createElement("br"));
+          }
+          byId("settings-apply").hidden = false;
+        } catch (error) {
+          pendingSettings = null;
+          byId("settings-apply").hidden = true;
+          byId("settings-preview-result").textContent = error.message || "Файл настроек некорректен";
+        }
+      });
+
+      byId("settings-apply").addEventListener("click", async () => {
+        if (!pendingSettings) return;
+        const choices = { favorite_project: {}, favorite_task: {} };
+        for (const select of byId("settings-preview-result").querySelectorAll("select")) {
+          if (select.dataset.kind === "settings") choices.settings = select.value;
+          else choices[select.dataset.kind][select.dataset.key] = select.value;
+        }
+        try {
+          const response = await settingsPost("/api/settings/import-apply", { settings: pendingSettings, choices });
+          const result = await response.json();
+          if (!response.ok) throw new Error(result.error?.message || "Импорт не применён");
+          byId("settings-preview-result").textContent = `Добавлено проектов: ${result.added_projects}; задач: ${result.added_tasks}; замен: ${result.replaced_conflicts}; оставлено текущих: ${result.kept_conflicts}.`;
+          pendingSettings = null;
+          byId("settings-apply").hidden = true;
+          await refreshFavorites();
+        } catch (error) {
+          byId("settings-preview-result").append(document.createTextNode(` Импорт остановлен: ${error.message}`));
+        }
+      });
 
       function download(url, filename) {
         const anchor = document.createElement("a");
@@ -221,6 +472,39 @@
       });
 
       byId("refresh").addEventListener("click", refresh);
+      byId("finalize").addEventListener("click", () => runTimesheetAction("/api/timesheets/finalize", { work_date: date, timesheet_id: state.timesheet.id, expected_timesheet_version: state.timesheet.version }));
+      byId("reopen").addEventListener("click", () => runTimesheetAction("/api/timesheets/reopen", { work_date: date, timesheet_id: state.timesheet.id, expected_timesheet_version: state.timesheet.version }));
+      const navigateDate = (value) => { if (/^\d{4}-\d{2}-\d{2}$/.test(value)) location.href = `/workspace?date=${encodeURIComponent(value)}`; };
+      byId("open-date").addEventListener("click", () => navigateDate(byId("work-date").value));
+      byId("history-dates").addEventListener("change", (event) => navigateDate(event.target.value));
+      byId("norm-form").addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const hours = Number(byId("daily-norm").value);
+        if (!Number.isFinite(hours) || hours < 0 || hours > 24) { byId("status").textContent = "Норма должна быть от 0 до 24 часов"; return; }
+        const response = await fetch("/api/calendar", {
+          method: "POST", headers: { "content-type": "application/json", "x-easy-mail-workspace": "1" },
+          body: JSON.stringify({ work_date: date, planned_hundredths: Math.round(hours * 100) }),
+        });
+        if (!response.ok) { byId("status").textContent = "Не удалось сохранить норму"; return; }
+        byId("status").textContent = "Норма сохранена";
+        await refresh();
+      });
+      byId("new-project").addEventListener("change", (event) => refreshFavorites(event.target.value, byId("new-gt").value));
+      byId("new-gt").addEventListener("change", () => refreshFavorites(byId("new-project").value, byId("new-gt").value));
+      byId("add-entry").addEventListener("submit", async (event) => {
+        event.preventDefault();
+        if (!state) return;
+        await saveDraft("/api/entries", {
+          work_date: date, expected_timesheet_version: state.timesheet.version, idempotency_key: crypto.randomUUID(),
+          project_code: byId("new-project").value || null, activity_task_code: byId("new-gt").value || null,
+          client_task_code: byId("new-inc").value || null, task_name: byId("new-task").value,
+          work_description: byId("new-description").value, duration_hundredths: Math.round(Number(byId("new-hours").value) * 100),
+        });
+        event.target.reset();
+      });
+      refreshFavorites();
+      loadHistory();
+      loadNorm();
       byId("approve-selected").addEventListener("click", () => {
         const ids = new Set([...document.querySelectorAll("#entries input[type=checkbox]:checked")].map((node) => node.dataset.entryId));
         approveEntries(state.timesheet.entries.filter((entry) => ids.has(entry.id)));

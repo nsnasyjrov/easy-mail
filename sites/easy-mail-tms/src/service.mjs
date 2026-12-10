@@ -1,4 +1,4 @@
-import { buildDailySummary } from "./summary.mjs";
+import { buildDailySummaryFromTotals } from "./summary.mjs";
 import { canonicalJson, sha256, TmsError, TmsRepository } from "./repository.mjs";
 
 function validateDate(workDate) {
@@ -55,7 +55,8 @@ export class TmsService {
 
   async getDailySummary(ownerId, employeeId, workDate) {
     const sheet = await this.ensureTimesheet(ownerId, employeeId, workDate);
-    return buildDailySummary(this.db, sheet, this.workspaceBaseUrl);
+    const snapshot = await this.repository.getTimesheetSnapshot(ownerId, employeeId, workDate);
+    return buildDailySummaryFromTotals(snapshot.totals, this.workspaceBaseUrl);
   }
 
   async addDraftEntry(input) {
@@ -92,11 +93,11 @@ export class TmsService {
       expectedTimesheetVersion: request.expectedTimesheetVersion,
     }));
     const result = await this.repository.addDraft(request, requestDigest);
-    const latestSheet = await this.getTimesheet(input.ownerId, input.employeeId, input.workDate);
+    const latest = await this.repository.getTimesheetSnapshot(input.ownerId, input.employeeId, input.workDate);
     return {
       ...result,
       changedEntryHours: result.entry.durationHundredths / 100,
-      dailySummary: await buildDailySummary(this.db, latestSheet, this.workspaceBaseUrl),
+      dailySummary: buildDailySummaryFromTotals(latest.totals, this.workspaceBaseUrl),
     };
   }
 
@@ -132,11 +133,11 @@ export class TmsService {
       expectedTimesheetVersion: request.expectedTimesheetVersion,
     }));
     const result = await this.repository.updateDraft(request, requestDigest);
-    const latestSheet = await this.getTimesheet(input.ownerId, input.employeeId, input.workDate);
+    const latest = await this.repository.getTimesheetSnapshot(input.ownerId, input.employeeId, input.workDate);
     return {
       ...result,
       changedEntryHours: result.entry.durationHundredths / 100,
-      dailySummary: await buildDailySummary(this.db, latestSheet, this.workspaceBaseUrl),
+      dailySummary: buildDailySummaryFromTotals(latest.totals, this.workspaceBaseUrl),
     };
   }
 }

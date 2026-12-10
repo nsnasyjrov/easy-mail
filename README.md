@@ -65,7 +65,9 @@ Open the owner Site through [chatgpt.com/sites](https://chatgpt.com/sites), then
 
 ## EM-003 local synthetic workspace
 
-The isolated Worker project is `sites/easy-mail-tms/`. It shares a D1-backed synthetic timesheet between the Site MCP contract and Workspace routes. ChatGPT MCP captures drafts; the Workspace displays every field for individual or batch approval, polls while visible, exports only confirmed rows for a selected date, and restores a bounded date backup as drafts.
+The isolated Worker project is `sites/easy-mail-tms/`. It shares a D1-backed synthetic timesheet between the Site MCP contract and Workspace routes. ChatGPT MCP captures drafts; the Workspace supports manual add/edit/copy, field-reviewed individual or batch approval, polling, history/date navigation, date norm settings, and bounded export/restore. Export follows a synthetic structural recreation of the local TMS 0.5 reference, and the MCP export call returns the bounded XLSX itself as a resource. Legacy settings v1 import has strict validation, dry-run and explicit conflict choices.
+
+EM-003-R1 fixes stale-version partial writes by forcing D1 batch rollback guards across entries, timesheets, audit, idempotency, approval, void/finalize/reopen and restore. The test suite checks transaction failures and unchanged persisted state. The EM-003-E knowledge-base resolver, historical XLSX/ODS import, and actual Site/client behavior are still missing or unverified; absence of an MCP write tool is not accepted as a finalization gate. The original HTML and corporate workbook are not in Git. No new dependencies or remote resources are used.
 
 Run the local workerd/D1 tests on Node 22, including the deterministic Lex fixture:
 

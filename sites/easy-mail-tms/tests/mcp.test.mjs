@@ -113,7 +113,8 @@ test("an MCP caller cannot select a different owner identity", async () => {
       owner_id: "different-owner",
     },
   });
-  assert.equal(result.result.structuredContent.error, "unexpected_argument:owner_id");
+  assert.equal(result.result.structuredContent.error.code, "invalid_arguments");
+  assert.equal(result.result.isError, true);
   const record = await db.prepare(
     "SELECT COUNT(*) AS count FROM idempotency_records WHERE idempotency_key = ?",
   ).bind(key).first();
@@ -137,11 +138,16 @@ test("MCP exposes date-scoped export and backup while rejecting agent approval c
   });
   const exportLink = exportCall.result.structuredContent;
   assert.equal(exportLink.confirmed_entry_count, 0);
-  assert.match(exportLink.download_url, /\/api\/export\?date=2026-12-10$/);
-  const download = await server.fetch(exportLink.download_url, { headers: { "oai-authenticated-user-id": ownerId } });
-  assert.equal(download.status, 200);
-  assert.match(download.headers.get("content-type"), /spreadsheetml\.sheet/);
+  assert.equal(exportLink.work_date, "2026-12-10");
+  assert.match(exportLink.sha256, /^[a-f0-9]{64}$/);
+  assert.equal(exportCall.result.content[0].type, "resource");
+  assert.equal(exportCall.result.content[0].resource.mimeType, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+  const resourceBytes = Uint8Array.from(atob(exportCall.result.content[0].resource.blob), (char) => char.charCodeAt(0));
+  assert.deepEqual([...resourceBytes.slice(0, 4)], [0x50, 0x4b, 0x03, 0x04]);
+  const resourceDigest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", resourceBytes))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  assert.equal(resourceDigest, exportLink.sha256);
 
   const forbidden = await rpc("tools/call", { name: "tms_approve_entry", arguments: { entry_id: "synthetic" } });
-  assert.equal(forbidden.result.structuredContent.error, "unknown_tool");
+  assert.equal(forbidden.result.structuredContent.error.code, "unknown_tool");
+  assert.equal(forbidden.result.isError, true);
 });

@@ -26,6 +26,10 @@ export async function buildDailySummary(db, sheet, baseUrl) {
      GROUP BY s.id`,
   ).bind(dateWeekday(sheet.work_date), sheet.id, sheet.owner_id).first();
 
+  return buildDailySummaryFromTotals(totals, baseUrl);
+}
+
+export function buildDailySummaryFromTotals(totals, baseUrl) {
   if (!totals) throw new Error("Timesheet not found while building summary");
   const addedHours = totals.added / 100;
   const normHundredths = totals.exception_norm ?? totals.weekday_norm;

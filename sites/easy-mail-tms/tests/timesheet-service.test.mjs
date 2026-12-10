@@ -204,3 +204,109 @@ test("simultaneous writes with one expected version cannot lose an update", asyn
   assert.equal(sheet.version, 2);
   assert.equal(sheet.entries.length, 1);
 });
+
+test("stale entry version with current sheet version rejects without changing content, sheet, or audit", async () => {
+  const service = makeService();
+  const ownerId = newOwner();
+  const created = await service.addDraftEntry(addInput(ownerId));
+  await db.prepare("UPDATE timesheet_entries SET version = 2 WHERE id = ?").bind(created.entry.id).run();
+  await db.prepare("UPDATE daily_timesheets SET version = 3 WHERE id = ?").bind(created.entry.timesheetId).run();
+  const auditBefore = await db.prepare("SELECT COUNT(*) AS count FROM audit_events WHERE owner_id = ?").bind(ownerId).first();
+
+  const conflict = await service.updateDraftEntry({
+    ownerId,
+    employeeId: "SYN-001",
+    workDate: "2026-12-10",
+    entryId: created.entry.id,
+    expectedEntryVersion: 1,
+    expectedTimesheetVersion: 3,
+    idempotencyKey: `stale-entry-${crypto.randomUUID()}`,
+    entry: { ...created.entry, taskName: "Must not be written" },
+  }).then(() => assert.fail("stale entry version should conflict"), (error) => error);
+  assert.equal(conflict.code, "version_conflict");
+  assert.equal(conflict.details.currentEntry.version, 2);
+  assert.equal(conflict.details.currentEntry.taskName, "Synthetic API work");
+
+  const saved = await db.prepare("SELECT task_name, version FROM timesheet_entries WHERE id = ?").bind(created.entry.id).first();
+  const sheet = await db.prepare("SELECT version FROM daily_timesheets WHERE id = ?").bind(created.entry.timesheetId).first();
+  const auditAfter = await db.prepare("SELECT COUNT(*) AS count FROM audit_events WHERE owner_id = ?").bind(ownerId).first();
+  assert.deepEqual(saved, { task_name: "Synthetic API work", version: 2 });
+  assert.equal(sheet.version, 3);
+  assert.equal(auditAfter.count, auditBefore.count);
+});
+
+test("stale aggregate version with current entry version rejects without an audit or version increment", async () => {
+  const service = makeService();
+  const ownerId = newOwner();
+  const created = await service.addDraftEntry(addInput(ownerId));
+  const auditBefore = await db.prepare("SELECT COUNT(*) AS count FROM audit_events WHERE owner_id = ?").bind(ownerId).first();
+  await assert.rejects(service.updateDraftEntry({
+    ownerId,
+    employeeId: "SYN-001",
+    workDate: "2026-12-10",
+    entryId: created.entry.id,
+    expectedEntryVersion: 1,
+    expectedTimesheetVersion: 1,
+    idempotencyKey: `stale-sheet-${crypto.randomUUID()}`,
+    entry: { ...created.entry, taskName: "Must not be written" },
+  }), { code: "version_conflict" });
+  const saved = await db.prepare("SELECT task_name, version FROM timesheet_entries WHERE id = ?").bind(created.entry.id).first();
+  const sheet = await db.prepare("SELECT version FROM daily_timesheets WHERE id = ?").bind(created.entry.timesheetId).first();
+  const auditAfter = await db.prepare("SELECT COUNT(*) AS count FROM audit_events WHERE owner_id = ?").bind(ownerId).first();
+  assert.equal(saved.task_name, "Synthetic API work");
+  assert.equal(saved.version, 1);
+  assert.equal(sheet.version, 2);
+  assert.equal(auditAfter.count, auditBefore.count);
+});
+
+test("simultaneous updates of one entry produce one consistent persisted result and one audit", async () => {
+  const service = makeService();
+  const ownerId = newOwner();
+  const created = await service.addDraftEntry(addInput(ownerId));
+  const update = (taskName, key) => service.updateDraftEntry({
+    ownerId,
+    employeeId: "SYN-001",
+    workDate: "2026-12-10",
+    entryId: created.entry.id,
+    expectedEntryVersion: 1,
+    expectedTimesheetVersion: 2,
+    idempotencyKey: key,
+    entry: { ...created.entry, taskName },
+  });
+  const results = await Promise.allSettled([
+    update("Concurrent update A", `update-a-${crypto.randomUUID()}`),
+    update("Concurrent update B", `update-b-${crypto.randomUUID()}`),
+  ]);
+  assert.equal(results.filter((item) => item.status === "fulfilled").length, 1);
+  assert.equal(results.filter((item) => item.status === "rejected" && item.reason.code === "version_conflict").length, 1);
+  const returned = results.find((item) => item.status === "fulfilled").value.entry;
+  const saved = await db.prepare("SELECT task_name, version FROM timesheet_entries WHERE id = ?").bind(created.entry.id).first();
+  const sheet = await db.prepare("SELECT version FROM daily_timesheets WHERE id = ?").bind(created.entry.timesheetId).first();
+  const audit = await db.prepare("SELECT COUNT(*) AS count FROM audit_events WHERE owner_id = ? AND action = 'entry_updated'").bind(ownerId).first();
+  assert.equal(returned.taskName, saved.task_name);
+  assert.equal(returned.version, saved.version);
+  assert.equal(saved.version, 2);
+  assert.equal(sheet.version, 3);
+  assert.equal(audit.count, 1);
+});
+
+test("concurrent identical idempotency keys replay once; changed-payload reuse conflicts", async () => {
+  const service = makeService();
+  const ownerId = newOwner();
+  const identical = addInput(ownerId, { idempotencyKey: `same-key-${crypto.randomUUID()}` });
+  const duplicateResults = await Promise.all([
+    service.addDraftEntry(identical),
+    service.addDraftEntry(identical),
+  ]);
+  assert.equal(duplicateResults[0].entry.id, duplicateResults[1].entry.id);
+  assert.equal(duplicateResults.filter((item) => item.idempotentReplay).length, 1);
+
+  const changedOwner = newOwner();
+  const changed = addInput(changedOwner, { idempotencyKey: `changed-key-${crypto.randomUUID()}` });
+  const changedResults = await Promise.allSettled([
+    service.addDraftEntry(changed),
+    service.addDraftEntry({ ...changed, entry: { ...changed.entry, workDescription: "Different content" } }),
+  ]);
+  assert.equal(changedResults.filter((item) => item.status === "fulfilled").length, 1);
+  assert.equal(changedResults.filter((item) => item.status === "rejected" && item.reason.code === "idempotency_conflict").length, 1);
+});

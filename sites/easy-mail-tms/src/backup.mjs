@@ -1,4 +1,4 @@
-import { sha256, TmsError } from "./repository.mjs";
+import { appendMutationGuard, isMutationGuardFailure, sha256, TmsError } from "./repository.mjs";
 
 const BACKUP_SCHEMA = "easy-mail-tms-date-backup/v1";
 const MAX_ENTRIES = 200;
@@ -6,12 +6,18 @@ const MAX_TEXT = 5000;
 const MAX_BACKUP_BYTES = 500_000;
 
 export async function createDateBackup(db, ownerId, employeeId, workDate) {
-  const sheet = await db.prepare(
-    "SELECT * FROM daily_timesheets WHERE owner_id = ? AND employee_id = ? AND work_date = ?",
-  ).bind(ownerId, employeeId, workDate).first();
-  const entries = sheet ? (await db.prepare(
-    "SELECT project_code AS projectCode, activity_task_code AS activityTaskCode, client_task_code AS clientTaskCode, task_name AS taskName, work_description AS workDescription, duration_hundredths AS durationHundredths, state, version FROM timesheet_entries WHERE owner_id = ? AND timesheet_id = ? AND state != 'voided' ORDER BY created_at, id LIMIT ?",
-  ).bind(ownerId, sheet.id, MAX_ENTRIES + 1).all()).results : [];
+  const [sheetResult, entryResult] = await db.batch([
+    db.prepare("SELECT * FROM daily_timesheets WHERE owner_id = ? AND employee_id = ? AND work_date = ?").bind(ownerId, employeeId, workDate),
+    db.prepare(
+      `SELECT e.project_code AS projectCode, e.activity_task_code AS activityTaskCode, e.client_task_code AS clientTaskCode,
+        e.task_name AS taskName, e.work_description AS workDescription, e.duration_hundredths AS durationHundredths, e.state, e.version
+       FROM timesheet_entries e JOIN daily_timesheets s ON s.id = e.timesheet_id
+       WHERE e.owner_id = ? AND s.owner_id = ? AND s.employee_id = ? AND s.work_date = ? AND e.state != 'voided'
+       ORDER BY e.created_at, e.id LIMIT ?`,
+    ).bind(ownerId, ownerId, employeeId, workDate, MAX_ENTRIES + 1),
+  ]);
+  const sheet = sheetResult.results?.[0] ?? null;
+  const entries = sheet ? (entryResult.results ?? []) : [];
   if (entries.length > MAX_ENTRIES) throw new TmsError("backup_too_large", "Date has too many entries for one backup");
   const payload = {
     schema: BACKUP_SCHEMA,
@@ -53,29 +59,48 @@ export async function restoreDateBackup(db, ownerId, employeeId, backup, workspa
   const sheet = await db.prepare("SELECT * FROM daily_timesheets WHERE owner_id = ? AND employee_id = ? AND work_date = ?").bind(ownerId, employeeId, backup.work_date).first();
   if (!sheet || sheet.state !== "open") throw new TmsError("timesheet_not_open", "Backup can only be restored to an open date");
   const restoreKey = `restore:${digest}`;
-  const prior = await db.prepare("SELECT COUNT(*) AS count FROM audit_events WHERE owner_id = ? AND idempotency_key = ?").bind(ownerId, restoreKey).first();
-  if (prior.count) throw new TmsError("backup_already_restored", "This backup has already been restored");
+  const prior = await db.prepare(
+    `SELECT 1 AS found FROM backup_restore_claims WHERE owner_id = ? AND payload_digest = ?
+     UNION ALL SELECT 1 AS found FROM audit_events WHERE owner_id = ? AND idempotency_key = ? LIMIT 1`,
+  ).bind(ownerId, digest, ownerId, restoreKey).first();
+  if (prior) throw new TmsError("backup_already_restored", "This backup has already been restored");
   const entryCount = backup.entries.length;
+  const operationId = crypto.randomUUID();
+  const claim = db.prepare(
+    "INSERT INTO backup_restore_claims(owner_id, payload_digest, timesheet_id, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(owner_id, payload_digest) DO NOTHING",
+  ).bind(ownerId, digest, sheet.id, now);
   const versionUpdate = db.prepare(
     `UPDATE daily_timesheets SET version = version + ?, updated_at = ?
      WHERE id = ? AND owner_id = ? AND version = ? AND state = 'open'`,
   ).bind(entryCount, now, sheet.id, ownerId, sheet.version);
   const entryIds = backup.entries.map(() => crypto.randomUUID());
-  const statements = [versionUpdate];
+  const statements = [claim];
+  appendMutationGuard(statements, db, `${operationId}-claim`);
+  statements.push(versionUpdate);
+  appendMutationGuard(statements, db, `${operationId}-sheet`);
   backup.entries.forEach((entry, index) => {
     statements.push(db.prepare(
       `INSERT INTO timesheet_entries(id, owner_id, timesheet_id, project_code, activity_task_code, client_task_code, task_name, work_description, duration_hundredths, state, version, confirmation_digest, created_at, updated_at)
        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', 1, NULL, ?, ?
        WHERE changes() = 1 AND EXISTS (SELECT 1 FROM daily_timesheets WHERE id = ? AND owner_id = ? AND version = ? AND state = 'open')`,
     ).bind(entryIds[index], ownerId, sheet.id, entry.projectCode, entry.activityTaskCode, entry.clientTaskCode, entry.taskName, entry.workDescription, entry.durationHundredths, now, now, sheet.id, ownerId, sheet.version + entryCount));
+    appendMutationGuard(statements, db, `${operationId}-entry-${index}`);
     statements.push(db.prepare(
       `INSERT INTO audit_events(id, owner_id, timesheet_id, entry_id, action, prior_version, new_version, payload_digest, idempotency_key, created_at)
        SELECT ?, ?, ?, ?, 'entry_restored_as_draft', ?, 1, ?, ?, ?
        WHERE changes() = 1 AND EXISTS (SELECT 1 FROM timesheet_entries WHERE id = ? AND owner_id = ? AND state = 'draft')`,
     ).bind(crypto.randomUUID(), ownerId, sheet.id, entryIds[index], entry.version, digest, restoreKey, now, entryIds[index], ownerId));
+    appendMutationGuard(statements, db, `${operationId}-audit-${index}`);
   });
-  const results = await db.batch(statements);
-  if ((results[0].meta?.changes ?? 0) !== 1 || results.slice(1).some((item) => (item.meta?.changes ?? 0) !== 1)) {
+  try {
+    await db.batch(statements);
+  } catch (error) {
+    if (!isMutationGuardFailure(error)) throw error;
+    const restored = await db.prepare(
+      `SELECT 1 AS found FROM backup_restore_claims WHERE owner_id = ? AND payload_digest = ?
+       UNION ALL SELECT 1 AS found FROM audit_events WHERE owner_id = ? AND idempotency_key = ? LIMIT 1`,
+    ).bind(ownerId, digest, ownerId, restoreKey).first();
+    if (restored) throw new TmsError("backup_already_restored", "This backup has already been restored");
     throw new TmsError("version_conflict", "Timesheet changed during restore; no entries were restored");
   }
   const { buildDailySummary } = await import("./summary.mjs");

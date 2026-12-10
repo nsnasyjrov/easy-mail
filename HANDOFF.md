@@ -1,5 +1,14 @@
 # Easy Mail — Handoff
 
+## EM-003-R1 active remediation
+
+- Branch: `codex/em-003-tms-intelligence`; baseline SHA: `8d67bb2dc80dcd7d48d83ed7d18902a8c9c1ede0`. Current remediation is uncommitted pending final regression and commit/push; do not treat the baseline SHA as containing these changes.
+- Implemented in this worktree: D1 in-batch guards for atomic entry/approval/restore/lifecycle writes; snapshot reads; actual bounded XLSX MCP resource; legacy synthetic TMS 0.5 workbook structure; explicit v1 legacy settings dry-run/import; manual Workspace edits/copy, favorites, date/history, work norm and audited void/finalize/reopen.
+- New evidence after implementation: regression checks include stale entry/aggregate versions, concurrent same-entry updates/idempotency, actual rollback after injected restore SQL failure, XLSX formula/layout/MIME/digest and settings conflict cases. Latest full checks: EM-003 36/36; root 71 pytest with Ruff/MyPy; npm audit 0; inline script syntax and Wrangler dry-run passed without upload. Date-binding hardening followed and needs one final full rerun.
+- Remaining local implementation blockers: EM-003-E aliases/relationships/evidence resolver and mapping-correction workflow; bounded historical XLSX/ODS import/dedupe/provenance.
+- External gates: actual Site browser behavior, ChatGPT MCP retrieval of binary resource, remote D1 migration/persistence and cost/billing review. No deployment approval is inferred.
+- Legacy file `TMS 0.5 (2).html` was inspected from the user’s Desktop only. It is not to be added to Git/Site. No corporate workbook/content, Easy Finance, production Mail Site, SMTP or cloud resources were touched.
+
 ## Current state
 
 - Current branch: `codex/em-003-tms-intelligence`, based on EM-001 accepted commit `fbbc2b250f6a60c3729656b9b650a677c9a74197`.

@@ -8,7 +8,16 @@
 
 ## EM-003 — Persistent TMS Workspace
 
-**State: local synthetic implementation ready for independent review; no cloud resources created.** The current architecture is private staging Site + D1, with ChatGPT MCP as the capture interface and Workspace as the shared approval/export/recovery panel. The former local-SQLite architecture remains superseded.
+**State: EM-003-R1 remediation in progress on `codex/em-003-tms-intelligence`; no cloud resources created or deployed.** Current worktree began at `8d67bb2dc80dcd7d48d83ed7d18902a8c9c1ede0`. Changes are local and not yet published; the final SHA/CI result will be recorded after commit and push. The former local-SQLite architecture remains superseded.
+
+- Fixed atomic optimistic concurrency using transaction-local D1 mutation guards across entry writes, approval, lifecycle transitions, audit/idempotency and restore. Read/summary/export/backup now use D1 batch snapshots.
+- Legacy TMS reference was inspected without copying its corporate HTML. Added the matching 11-column C:K worksheet layout, formula, hidden columns/rows, dimensions, Russian field labels, number format and header/title styling; export includes configured nickname and is returned by MCP as a bounded XLSX resource with SHA-256.
+- Added `TMS_settings_export` v1 dry-run/strict validation and explicit keep/replace conflict controls. Workspace now has manual row add/edit/copy, project/task favorites lookup/filtering, unique GT autofill, mismatch warnings, date/history navigation, daily norm setting and audited void/finalize/reopen.
+- Tests most recently observed: EM-003 Node/D1 36/36; root `scripts/check.py` 71 passed with Ruff and MyPy; `npm audit` 0 vulnerabilities; inline Workspace script syntax check and Wrangler deploy dry-run succeeded without upload. A few guard-validation and dead-code cleanup changes followed; rerun final checks before commit.
+- Still missing: EM-003-E aliases/evidence resolver/mapping correction and historical XLSX/ODS import. Actual browser polling, Sites MCP binary-resource handling and remote D1 migrations remain unverified. Deployment/review authorization has not been granted by the legacy-reference request.
+- No production Mail Site, secret, Easy Finance, SMTP, corporate content, or original TMS HTML was modified/committed. No deployment, merge or cloud resource operation occurred.
+
+Earlier EM-003 commit `820e764967df78b68c7f71ea529c0f2ee08128bd` is the published baseline; its original 24-test evidence is historical and does not include this remediation.
 
 - Local Worker, SQL migrations, cross-chat MCP drafts, versioned summaries, Workspace individual/batch approval and 10-second visible-page polling are implemented.
 - Date-scoped XLSX includes confirmed rows only; a bounded SHA-256 date backup restores rows as drafts. XLSX is emitted by a small OOXML/ZIP writer; `npm audit` has zero vulnerabilities.

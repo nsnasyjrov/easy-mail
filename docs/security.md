@@ -1,5 +1,16 @@
 # Security model
 
+## EM-003 local D1 review delta
+
+- EM-003 Worker routes require the Site-injected `oai-authenticated-user-id`; unknown identities fail closed. Workspace state-changing routes require same-origin checks plus the Workspace marker header.
+- Entry, approval and restore D1 batches place a named constraint guard immediately after each expected mutation. A missing/stale row aborts the transaction so content, aggregate version, audit, idempotency and one-time challenge/restore claims roll back together.
+- Workspace and export/backup reads use D1 batches for one coherent snapshot. Stale entry and aggregate versions are covered with persisted-state assertions.
+- Confirmed-date MCP export returns actual XLSX bytes as a bounded resource (500 entries, 2 MB maximum) and a SHA-256. It does not expose a public download route without the authenticated Site identity.
+- TMS 0.5 settings import validates a bounded v1 schema, presents a dry-run, and requires explicit per-conflict keep/replace. Preview never replaces current settings.
+- Workspace renders external text via DOM `textContent`/form values and event listeners. No `innerHTML`, inline event handler, or third-party CDN was added for legacy data.
+
+Auditable void/finalize/reopen transitions now run only through authenticated Workspace routes and are covered locally; finalization fails while drafts remain. Still missing: the knowledge-base resolver/mapping-correction flow and historical XLSX/ODS import. Cloud Site/D1 behavior and actual ChatGPT handling of an embedded XLSX resource remain unverified; local tests are not deployment evidence.
+
 ## Trust boundaries
 
 - **Local stdio:** the MCP client is launched by the same Windows user and is trusted with the read tools it invokes. It is not trusted to approve outbound mail.
