@@ -14,8 +14,10 @@
 - Date-scoped XLSX includes confirmed rows only; a bounded SHA-256 date backup restores rows as drafts. XLSX is emitted by a small OOXML/ZIP writer; `npm audit` has zero vulnerabilities.
 - Synthetic fixture: `sites/easy-mail-tms/fixtures/synthetic.sql`, reset by `npm run db:seed:local` after local migration. The end-to-end harness verifies MCP write/read, Workspace approval, export and draft-only restore.
 - Regression found during acceptance: approval SQL initially changed unselected draft rows. The update is now restricted to the exact selected IDs; a test asserts neighboring rows remain drafts.
-- Verification: `npm test` passed 24/24 on Windows; `npm audit` found 0 vulnerabilities; local Wrangler migration and synthetic seed both succeeded. `python .venv/Scripts/python.exe scripts/check.py` passed (71 tests, Ruff, MyPy); existing Mail Worker tests passed 21/21 and its build succeeded. GitHub Actions will run after branch push.
+- Verification: `npm test` passed 24/24 on Windows; `npm audit` found 0 vulnerabilities; local Wrangler migration and synthetic seed succeeded. `python .venv/Scripts/python.exe scripts/check.py` passed (71 tests, Ruff, MyPy); existing Mail Worker tests passed 21/21 and its build succeeded. `wrangler deploy --dry-run` bundled successfully and exited without upload. GitHub Actions run [48578970719](https://github.com/nsnasyjrov/easy-mail/actions/runs/48578970719) passed all five jobs, including Node 22 D1 tests on Ubuntu and Windows.
 - No Site/D1 cloud resource was created; production Mail Site/deployment/secrets, Easy Finance and EM-002 are untouched. No real data or SMTP was used.
+
+**Published implementation SHA:** `820e764967df78b68c7f71ea529c0f2ee08128bd` on `codex/em-003-tms-intelligence`.
 
 **External gates:** actual ChatGPT calls against the staging Site, Sites identity/CSRF behavior and browser polling, Sites-to-D1 billing/account mapping, separate cloud deployment approval, employer/data-processing permission, and authorized/sanitized corporate template.
 
