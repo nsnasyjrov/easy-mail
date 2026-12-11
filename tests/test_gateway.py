@@ -7,6 +7,7 @@ from mcp.shared.memory import create_connected_server_and_client_session
 
 from easy_mail.gateway import MailGateway, create_server, default_data_dir
 from easy_mail.models import EmailDraft
+from easy_mail.protected_payload import ProtectedPayloadStore
 from easy_mail.storage import OperationState
 
 
@@ -223,6 +224,17 @@ def test_new_mcp_send_tool_rejects_unapproved_request(tmp_path):
 
 def test_repeated_mcp_send_returns_structured_status_without_smtp_replay(tmp_path):
     gateway = MailGateway(data_dir=tmp_path, store=MemorySecretStore())
+    gateway.outbox._protected_payloads = ProtectedPayloadStore(
+        tmp_path / "mime-recovery",
+        protector=type(
+            "SyntheticProtector",
+            (),
+            {
+                "protect": lambda self, value: b"protected:" + value,
+                "unprotect": lambda self, value: value.removeprefix(b"protected:"),
+            },
+        )(),
+    )
     calls = []
 
     class SyntheticSender:
