@@ -1,0 +1,22 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "easy-mail-outbound",
+  "version": "0.1.0",
+  "description": "Local outbound mail through the existing Easy Mail MCP gateway.",
+  "author": {
+    "name": "Easy Mail"
+  },
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Easy Mail Outbound",
+        "shortDescription": "Prepare and review local outbound mail",
+        "longDescription": "Runs the existing Easy Mail MCP gateway locally over stdio. SMTP credentials remain in Windows Credential Manager. Sending is disabled by default and requires exact local CLI approval.",
+        "developerName": "Easy Mail",
+        "category": "Productivity",
+        "capabilities": [],
+        "defaultPrompt": "Use Easy Mail to prepare and inspect outbound drafts. Never approve a draft or enable sending. The owner must review and approve the exact draft through the local Easy Mail CLI before any send request."
+      }
+    }
+  }
+}
