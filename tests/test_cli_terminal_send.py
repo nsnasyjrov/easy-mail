@@ -29,6 +29,9 @@ def test_terminal_send_uses_outbox_and_local_approval_without_network(
     store.set("send_enabled", "true")
     monkeypatch.setenv("YANDEX_EMAIL", "sender@example.test")
     gateway = MailGateway(data_dir=tmp_path, store=store)
+    # This CLI unit test replaces SMTP with an in-memory sender; the archive
+    # integration has separate tests with a synthetic IMAP adapter.
+    gateway.outbox._sent_archiver = None
     sent = []
 
     class SyntheticSender:

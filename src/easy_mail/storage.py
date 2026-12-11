@@ -16,6 +16,8 @@ class OperationState(StrEnum):
     SENDING = "sending"
     SMTP_ACCEPTED = "smtp_accepted"
     SENT = "smtp_accepted"
+    SENT_COPY_PENDING = "sent_copy_pending"
+    SENT_COPY_VERIFIED = "sent_copy_verified"
     FAILED = "failed"
     UNKNOWN = "unknown"
     EXPIRED = "expired"
@@ -362,6 +364,24 @@ class OutboxJournal:
             self._set_state(operation_id, OperationState.SENT, message_id)
         return self.get(operation_id)
 
+    def mark_sent_copy_pending(self, operation_id: str) -> JournalEntry:
+        with self._lock, self._db:
+            if self.get(operation_id).state is OperationState.SMTP_ACCEPTED:
+                self._set_state(operation_id, OperationState.SENT_COPY_PENDING)
+            elif self.get(operation_id).state is not OperationState.SENT_COPY_PENDING:
+                raise OutboxError("only an SMTP-accepted operation can await Sent verification")
+        return self.get(operation_id)
+
+    def mark_sent_copy_verified(self, operation_id: str) -> JournalEntry:
+        with self._lock, self._db:
+            if self.get(operation_id).state not in {
+                OperationState.SMTP_ACCEPTED,
+                OperationState.SENT_COPY_PENDING,
+            }:
+                raise OutboxError("only an SMTP-accepted operation can verify its Sent copy")
+            self._set_state(operation_id, OperationState.SENT_COPY_VERIFIED)
+        return self.get(operation_id)
+
     def cancel(self, operation_id: str, expected_revision: int) -> JournalEntry:
         expired = False
         with self._lock, self._db:
@@ -413,9 +433,14 @@ class OutboxJournal:
                 OperationState.FAILED,
                 OperationState.UNKNOWN,
             },
+            OperationState.SMTP_ACCEPTED: {
+                OperationState.SENT_COPY_PENDING,
+                OperationState.SENT_COPY_VERIFIED,
+            },
+            OperationState.SENT_COPY_PENDING: {OperationState.SENT_COPY_VERIFIED},
         }
         terminal = {
-            OperationState.SMTP_ACCEPTED,
+            OperationState.SENT_COPY_VERIFIED,
             OperationState.FAILED,
             OperationState.UNKNOWN,
             OperationState.EXPIRED,

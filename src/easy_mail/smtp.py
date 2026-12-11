@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import hashlib
 import re
 import smtplib
 import ssl
 from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
 from email.message import EmailMessage
 from email.policy import SMTP
-from email.utils import make_msgid
+from email.utils import format_datetime, make_msgid
 from typing import overload
 
 from easy_mail.models import EmailDraft
@@ -15,6 +18,13 @@ from easy_mail.outbox import DeliveryUnknown
 
 class SmtpError(RuntimeError):
     pass
+
+
+@dataclass(frozen=True)
+class PreparedSmtpMessage:
+    message_id: str
+    mime_bytes: bytes
+    mime_sha256: str
 
 
 def xoauth2_payload(username: str, access_token: str) -> str:
@@ -54,6 +64,7 @@ class SmtpAdapter:
             message["Cc"] = ", ".join(draft.cc)
         message["Subject"] = draft.subject
         message["Message-ID"] = draft.message_id or make_msgid()
+        message["Date"] = format_datetime(datetime.now().astimezone())
         if draft.in_reply_to:
             message["In-Reply-To"] = draft.in_reply_to
         if draft.references:
@@ -69,10 +80,26 @@ class SmtpAdapter:
             )
         return message.as_bytes()
 
-    def send(self, draft: EmailDraft) -> str:
+    def prepare_message(self, draft: EmailDraft) -> PreparedSmtpMessage:
         message_id = draft.message_id or make_msgid()
-        draft = draft.model_copy(update={"message_id": message_id})
-        raw_message = self.build_message(draft)
+        serialized_draft = draft.model_copy(update={"message_id": message_id})
+        mime_bytes = self.build_message(serialized_draft)
+        return PreparedSmtpMessage(
+            message_id=message_id,
+            mime_bytes=mime_bytes,
+            mime_sha256=hashlib.sha256(mime_bytes).hexdigest(),
+        )
+
+    def send(self, draft: EmailDraft) -> str:
+        prepared = self.prepare_message(draft)
+        return self.send_prepared(draft, prepared)
+
+    def send_prepared(self, draft: EmailDraft, prepared: PreparedSmtpMessage) -> str:
+        message_id = draft.message_id or prepared.message_id
+        if message_id != prepared.message_id:
+            raise SmtpError("prepared MIME Message-ID does not match the draft")
+        if hashlib.sha256(prepared.mime_bytes).hexdigest() != prepared.mime_sha256:
+            raise SmtpError("prepared MIME integrity check failed")
         token = self.token_provider()
         context = ssl.create_default_context()
         smtp: smtplib.SMTP_SSL | None = None
@@ -89,7 +116,7 @@ class SmtpAdapter:
                 if code not in (250, 251):
                     raise SmtpError(f"SMTP recipient rejected with status {code}")
             try:
-                code, _response = smtp.data(raw_message)
+                code, _response = smtp.data(prepared.mime_bytes)
             except (smtplib.SMTPServerDisconnected, OSError, TimeoutError):
                 raise DeliveryUnknown from None
             if code < 200 or code >= 300:

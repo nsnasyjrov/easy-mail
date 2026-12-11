@@ -5,7 +5,7 @@ import json
 import threading
 from datetime import UTC, datetime, timedelta
 from email.utils import make_msgid
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from easy_mail.models import (
     AttachmentInput,
@@ -14,7 +14,15 @@ from easy_mail.models import (
     OperationPreview,
     SendResult,
 )
+from easy_mail.protected_payload import ProtectedPayloadStore
+from easy_mail.sent_archive import (
+    YandexSentArchiver,
+    attachment_manifest,
+)
 from easy_mail.storage import JournalEntry, OperationState, OutboxError, OutboxJournal
+
+if TYPE_CHECKING:
+    from easy_mail.smtp import PreparedSmtpMessage
 
 
 class MailSender(Protocol):
@@ -98,11 +106,15 @@ class OutboxService:
         journal: OutboxJournal,
         sender: MailSender,
         *,
+        sent_archiver: YandexSentArchiver | None = None,
+        protected_payloads: ProtectedPayloadStore | None = None,
         max_pending_drafts: int = 100,
         max_pending_bytes: int = 50 * 1024 * 1024,
     ) -> None:
         self._journal = journal
         self._sender = sender
+        self._sent_archiver = sent_archiver
+        self._protected_payloads = protected_payloads
         self._drafts: dict[str, EmailDraft] = {}
         self._previews: dict[str, OperationPreview] = {}
         self._senders: dict[str, str | None] = {}
@@ -426,9 +438,30 @@ class OutboxService:
                 self._journal.fail(operation_id)
                 self._forget(operation_id)
                 raise OutboxError("prepared email changed after confirmation")
+            prepared: PreparedSmtpMessage | None = None
+            if self._sent_archiver is not None:
+                prepare_message = getattr(self._sender, "prepare_message", None)
+                send_prepared = getattr(self._sender, "send_prepared", None)
+                verify_authorization = getattr(self._sent_archiver, "verify_authorization", None)
+                if (
+                    not callable(prepare_message)
+                    or not callable(send_prepared)
+                    or not callable(verify_authorization)
+                    or self._protected_payloads is None
+                ):
+                    raise OutboxError("durable Sent-copy recovery is unavailable")
+                verify_authorization()
+                prepared = prepare_message(draft)
+                if prepared.message_id != current.message_id:
+                    raise OutboxError("prepared MIME Message-ID does not match outbox")
+                self._protected_payloads.put(operation_id, prepared.mime_bytes)
             entry = self._journal.claim_send(operation_id)
             try:
-                message_id = self._sender.send(draft)
+                message_id: str = (
+                    send_prepared(draft, prepared)
+                    if prepared is not None and callable(send_prepared)
+                    else self._sender.send(draft)
+                )
             except DeliveryUnknown:
                 self._journal.fail(operation_id, unknown=True)
                 self._forget(operation_id)
@@ -446,6 +479,11 @@ class OutboxService:
                     self._journal.fail(operation_id)
                 except Exception:
                     pass
+                if self._protected_payloads is not None:
+                    try:
+                        self._protected_payloads.delete(operation_id)
+                    except OSError:
+                        pass
                 self._forget(operation_id)
                 raise
             if message_id != entry.message_id:
@@ -466,19 +504,84 @@ class OutboxService:
                 raise OutboxError(
                     "SMTP accepted the message but journal completion failed"
                 ) from None
+            if self._sent_archiver is not None and self._protected_payloads is not None:
+                try:
+                    mime_bytes = self._protected_payloads.get(operation_id)
+                    self._sent_archiver.append_and_verify(
+                        mime_bytes,
+                        message_id=message_id,
+                        attachments=attachment_manifest(mime_bytes),
+                    )
+                    sent = self._journal.mark_sent_copy_verified(operation_id)
+                    try:
+                        self._protected_payloads.delete(operation_id)
+                    except OSError:
+                        pass
+                except Exception:
+                    sent = self._journal.mark_sent_copy_pending(operation_id)
+                    self._forget(operation_id)
+                    return SendResult(
+                        operation_id=operation_id,
+                        state=sent.state,
+                        message_id=message_id,
+                        detail=(
+                            "SMTP accepted the message; Sent copy is pending verification. "
+                            "Use mail_verify_sent_copy to reconcile without resending SMTP."
+                        ),
+                    )
             self._forget(operation_id)
             return SendResult(
                 operation_id=operation_id,
                 state=sent.state,
                 message_id=message_id,
-                detail="SMTP accepted the message; final recipient delivery is not verified.",
+                detail=(
+                    "SMTP accepted; Yandex Sent copy verified. Recipient delivery is not verified."
+                    if sent.state is OperationState.SENT_COPY_VERIFIED
+                    else "SMTP accepted the message; final recipient delivery is not verified."
+                ),
             )
+
+    def verify_sent_copy(self, operation_id: str) -> SendResult:
+        if self._sent_archiver is None or self._protected_payloads is None:
+            raise OutboxError("Sent-copy archival is not configured")
+        entry = self._journal.get(operation_id)
+        if entry.state is OperationState.SENT_COPY_VERIFIED:
+            return self.status(operation_id)
+        if entry.state not in {
+            OperationState.SMTP_ACCEPTED,
+            OperationState.SENT_COPY_PENDING,
+        }:
+            raise OutboxError("operation is not awaiting Sent-copy verification")
+        mime_bytes = self._protected_payloads.get(operation_id)
+        self._sent_archiver.append_and_verify(
+            mime_bytes,
+            message_id=entry.message_id or "",
+            attachments=attachment_manifest(mime_bytes),
+            append_if_missing=False,
+        )
+        verified = self._journal.mark_sent_copy_verified(operation_id)
+        try:
+            self._protected_payloads.delete(operation_id)
+        except OSError:
+            pass
+        return SendResult(
+            operation_id=operation_id,
+            state=verified.state,
+            message_id=verified.message_id,
+            detail="Yandex Sent copy verified; SMTP was not repeated.",
+        )
 
     def status(self, operation_id: str) -> SendResult:
         self.cleanup_expired()
         entry = self._journal.get(operation_id)
         details = {
             OperationState.SENT: "SMTP accepted the message; recipient delivery is not verified.",
+            OperationState.SENT_COPY_PENDING: (
+                "SMTP accepted; Yandex Sent copy requires verification."
+            ),
+            OperationState.SENT_COPY_VERIFIED: (
+                "SMTP accepted and Yandex Sent copy verified; recipient delivery is not verified."
+            ),
             OperationState.UNKNOWN: "SMTP result is unknown; automatic retry is forbidden.",
         }
         return SendResult(
@@ -554,8 +657,7 @@ class OutboxService:
                 len(draft.body.encode("utf-8")) + len(draft.subject.encode("utf-8"))
                 + sum(len(item.data) for item in draft.attachments)
                 + sum(
-                    len(address.encode("utf-8"))
-                    for address in [*draft.to, *draft.cc, *draft.bcc]
+                    len(address.encode("utf-8")) for address in [*draft.to, *draft.cc, *draft.bcc]
                 )
             )
         self._previews.pop(operation_id, None)
