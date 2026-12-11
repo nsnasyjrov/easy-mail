@@ -1,3 +1,5 @@
+param([switch]$SyntheticMode)
+
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
@@ -22,5 +24,9 @@ if (-not (Test-Path -LiteralPath $serverExe -PathType Leaf)) {
 }
 
 Set-Location -LiteralPath $repoRoot
-& $serverExe serve --transport stdio
+$serverArgs = @('serve', '--transport', 'stdio')
+if ($SyntheticMode) {
+    $serverArgs += '--synthetic-mode'
+}
+& $serverExe @serverArgs
 exit $LASTEXITCODE

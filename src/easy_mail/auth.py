@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import re
 import sys
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
@@ -7,6 +9,7 @@ from typing import Protocol
 import keyring
 
 SERVICE_NAME = "easy-mail"
+_EMAIL_PATTERN = re.compile(r"[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+")
 
 
 class SecretStore(Protocol):
@@ -40,6 +43,24 @@ class WindowsKeyringStore:
         backend = keyring.get_keyring()
         if sys.platform != "win32" or "windows" not in backend.__class__.__module__.casefold():
             raise RuntimeError("Easy Mail requires the Windows Credential Manager keyring backend")
+
+
+def resolve_yandex_email(store: SecretStore) -> str:
+    """Resolve the mailbox from this process or its persistent local credential record."""
+    configured = os.environ.get("YANDEX_EMAIL")
+    if configured is None:
+        configured = store.get("yandex_smtp_email")
+    if configured is None or configured == "":
+        return ""
+    if not _EMAIL_PATTERN.fullmatch(configured):
+        raise ValueError("YANDEX_EMAIL is invalid; configure a single mailbox address")
+    return configured
+
+
+def validate_yandex_email(value: str) -> str:
+    if not _EMAIL_PATTERN.fullmatch(value):
+        raise ValueError("Yandex mailbox address is invalid")
+    return value
 
 
 class OAuthTokenProvider:
