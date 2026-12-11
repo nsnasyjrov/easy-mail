@@ -54,6 +54,7 @@ def test_local_mcp_client_discovers_required_tools(tmp_path):
         "mail_get_send_status",
         "mail_list_outbound_history",
         "mail_cancel_draft",
+        "mail_verify_sent_copy",
     }
     assert "from" not in names["mail_prepare_draft"]["properties"]
     assert "message_id" not in names["mail_prepare_draft"]["properties"]
@@ -229,7 +230,27 @@ def test_repeated_mcp_send_returns_structured_status_without_smtp_replay(tmp_pat
             calls.append(draft.message_id)
             return draft.message_id
 
+        def prepare_message(self, draft):
+            import hashlib
+
+            from easy_mail.smtp import PreparedSmtpMessage
+
+            raw = f"Message-ID: {draft.message_id}\r\n\r\n{draft.body}\r\n".encode()
+            return PreparedSmtpMessage(draft.message_id, raw, hashlib.sha256(raw).hexdigest())
+
+        def send_prepared(self, draft, prepared):
+            calls.append(draft.message_id)
+            return prepared.message_id
+
+    class SyntheticArchiver:
+        def verify_authorization(self):
+            return "Sent Items"
+
+        def append_and_verify(self, mime_bytes, *, message_id, attachments):
+            return None
+
     gateway.outbox._sender = SyntheticSender()
+    gateway.outbox._sent_archiver = SyntheticArchiver()
     gateway.store.set("send_enabled", "true")
     preview = gateway.outbox.prepare(
         EmailDraft(to=["recipient@example.test"], subject="Report", body="Body"),
@@ -255,8 +276,8 @@ def test_repeated_mcp_send_returns_structured_status_without_smtp_replay(tmp_pat
     first, second = asyncio.run(send_twice())
     assert first.isError is False
     assert second.isError is False
-    assert first.structuredContent["state"] == "smtp_accepted"
-    assert second.structuredContent["state"] == "smtp_accepted"
+    assert first.structuredContent["state"] == "sent_copy_verified"
+    assert second.structuredContent["state"] == "sent_copy_verified"
     assert second.structuredContent["operation_id"] == preview.operation_id
     assert calls == [preview.message_id]
 

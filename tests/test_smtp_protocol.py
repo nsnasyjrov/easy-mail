@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import base64
 import smtplib
+from email import message_from_bytes
+from email.policy import default
 
 import pytest
 
@@ -74,6 +76,27 @@ def test_smtp_adapter_executes_stdlib_auth_initial_response(monkeypatch):
     assert b"Content-Transfer-Encoding: quoted-printable\r\n" in smtp.submitted
     assert b"\n" not in smtp.submitted.replace(b"\r\n", b"")
     assert b"=D0=" in smtp.submitted
+
+
+def test_smtp_submission_uses_one_prepared_mime_with_stable_date_and_message_id(monkeypatch):
+    install_synthetic_smtp(monkeypatch)
+    draft = EmailDraft(
+        to=["recipient@example.test"],
+        subject="Report",
+        body="Attached.",
+        message_id="<stable@example.test>",
+    )
+    adapter = SmtpAdapter("user@example.test", lambda: "token")
+
+    prepared = adapter.prepare_message(draft)
+    result = adapter.send_prepared(draft, prepared)
+
+    parsed = message_from_bytes(prepared.mime_bytes, policy=default)
+    assert result == "<stable@example.test>"
+    assert parsed["Message-ID"] == "<stable@example.test>"
+    assert parsed["Date"] is not None
+    assert SyntheticSMTP.instance is not None
+    assert SyntheticSMTP.instance.submitted == prepared.mime_bytes
 
 
 def test_smtp_auth_handles_challenge_with_empty_xoauth2_response(monkeypatch):

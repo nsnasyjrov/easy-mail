@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from threading import Event
@@ -8,6 +9,8 @@ import pytest
 
 from easy_mail.models import AttachmentInput, EmailDraft
 from easy_mail.outbox import DeliveryUnknown, OperationState, OutboxError, OutboxService
+from easy_mail.protected_payload import ProtectedPayloadStore
+from easy_mail.smtp import PreparedSmtpMessage
 from easy_mail.storage import OutboxJournal
 
 
@@ -43,6 +46,129 @@ def test_send_requires_confirmation_and_is_single_use(tmp_path):
     repeated = service.send(preview.operation_id)
     assert repeated.state == OperationState.SMTP_ACCEPTED
     assert sender.calls == 1
+
+
+def test_sent_archive_retry_never_resubmits_smtp(tmp_path):
+    raw = b"Message-ID: <archive-test@example.test>\r\n\r\nbody\r\n"
+
+    class PreparedSender(Sender):
+        def prepare_message(self, draft):
+            return PreparedSmtpMessage(
+                message_id=draft.message_id,
+                mime_bytes=raw.replace(b"<archive-test@example.test>", draft.message_id.encode()),
+                mime_sha256=hashlib.sha256(
+                    raw.replace(b"<archive-test@example.test>", draft.message_id.encode())
+                ).hexdigest(),
+            )
+
+        def send_prepared(self, draft, prepared):
+            self.calls += 1
+            return prepared.message_id
+
+    class Archiver:
+        fail = True
+        calls = 0
+        append_allowed: list[bool] = []
+
+        def verify_authorization(self):
+            return "Sent Items"
+
+        def append_and_verify(self, mime_bytes, *, message_id, attachments, append_if_missing=True):
+            self.calls += 1
+            self.append_allowed.append(append_if_missing)
+            if self.fail:
+                raise RuntimeError("synthetic IMAP unavailable")
+
+    sender = PreparedSender()
+    archiver = Archiver()
+    payloads = ProtectedPayloadStore(
+        tmp_path / "mime",
+        protector=type(
+            "Cipher",
+            (),
+            {
+                "protect": lambda self, value: b"encrypted:" + value,
+                "unprotect": lambda self, value: value.removeprefix(b"encrypted:"),
+            },
+        )(),
+    )
+    journal = OutboxJournal(tmp_path / "outbox.sqlite3")
+    service = OutboxService(journal, sender, sent_archiver=archiver, protected_payloads=payloads)
+    preview = service.prepare(
+        EmailDraft(to=["recipient@example.test"], subject="Report", body="Done")
+    )
+    sender.prepared_id = preview.message_id
+    service.approve_local(preview.operation_id, preview.digest)
+
+    pending = service.send(preview.operation_id)
+    assert pending.state == OperationState.SENT_COPY_PENDING
+    assert sender.calls == 1
+    assert payloads.get(preview.operation_id)
+
+    journal.close()
+    service = OutboxService(
+        OutboxJournal(tmp_path / "outbox.sqlite3"),
+        sender,
+        sent_archiver=archiver,
+        protected_payloads=payloads,
+    )
+    archiver.fail = False
+    verified = service.verify_sent_copy(preview.operation_id)
+    assert verified.state == OperationState.SENT_COPY_VERIFIED
+    assert sender.calls == 1
+    assert archiver.calls == 2
+    assert archiver.append_allowed == [True, False]
+    with pytest.raises(RuntimeError, match="unavailable"):
+        payloads.get(preview.operation_id)
+    assert sender.calls == 1
+
+
+def test_imap_preflight_failure_blocks_smtp_before_claim(tmp_path):
+    raw = b"Message-ID: <preflight@example.test>\r\n\r\nbody\r\n"
+
+    class PreparedSender(Sender):
+        def prepare_message(self, draft):
+            return PreparedSmtpMessage(
+                draft.message_id,
+                raw.replace(b"<preflight@example.test>", draft.message_id.encode()),
+                hashlib.sha256(
+                    raw.replace(b"<preflight@example.test>", draft.message_id.encode())
+                ).hexdigest(),
+            )
+
+        def send_prepared(self, draft, prepared):
+            self.calls += 1
+            return prepared.message_id
+
+    class UnavailableImap:
+        def verify_authorization(self):
+            raise RuntimeError("synthetic IMAP authorization unavailable")
+
+    sender = PreparedSender()
+    payloads = ProtectedPayloadStore(
+        tmp_path / "mime",
+        protector=type(
+            "Cipher",
+            (),
+            {
+                "protect": lambda self, value: b"encrypted:" + value,
+                "unprotect": lambda self, value: value.removeprefix(b"encrypted:"),
+            },
+        )(),
+    )
+    journal = OutboxJournal(tmp_path / "outbox.sqlite3")
+    service = OutboxService(
+        journal, sender, sent_archiver=UnavailableImap(), protected_payloads=payloads
+    )
+    preview = service.prepare(
+        EmailDraft(to=["recipient@example.test"], subject="Report", body="Done")
+    )
+    service.approve_local(preview.operation_id, preview.digest)
+
+    with pytest.raises(RuntimeError, match="IMAP authorization unavailable"):
+        service.send(preview.operation_id)
+    assert sender.calls == 0
+    assert journal.get(preview.operation_id).state is OperationState.CONFIRMED
 
 
 @pytest.mark.parametrize(
@@ -801,6 +927,6 @@ def test_terminal_state_cannot_regress(tmp_path):
     journal.claim_send(operation_id)
     journal.complete(operation_id, "<prepared@example.test>")
 
-    with pytest.raises(OutboxError, match="terminal operation state"):
+    with pytest.raises(OutboxError, match="invalid operation state transition"):
         journal.fail(operation_id)
     assert journal.get(operation_id).state == OperationState.SENT

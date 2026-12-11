@@ -26,6 +26,7 @@ from easy_mail.models import (
     AttachmentInput,
     EmailDraft,
 )
+from easy_mail.sent_archive import YandexSentArchiver
 from easy_mail.smtp import SmtpAdapter
 
 
@@ -43,16 +44,22 @@ def main() -> None:
     auth = subparsers.add_parser(
         "auth", help="store a Yandex OAuth token in Windows Credential Manager"
     )
-    auth.add_argument("kind", choices=("mcp", "smtp"))
+    auth.add_argument("kind", choices=("mcp", "smtp", "imap"))
     auth.add_argument("action", choices=("set", "delete"))
     auth.add_argument(
         "--stdin", action="store_true", dest="token_from_stdin", help="read token from a pipe"
     )
     auth.add_argument("--expires-in", type=int, help="optional provider token lifetime in seconds")
     auth.add_argument("--email", help="local Yandex sender address (smtp only)")
+    auth.add_argument(
+        "--confirm-imap-full",
+        action="store_true",
+        help="confirm the Yandex OAuth app was granted mail:imap_full",
+    )
     gateway_auth = subparsers.add_parser("auth-gateway", help="configure local HTTP bearer token")
     gateway_auth.add_argument("action", choices=("set", "delete"))
     subparsers.add_parser("verify-smtp", help="check SMTP authorization without sending")
+    subparsers.add_parser("verify-imap", help="check IMAP Sent-folder access without changing mail")
     send_control = subparsers.add_parser("send", help="enable or disable outbound SMTP locally")
     send_control.add_argument("action", choices=("enable", "disable"))
     approve = subparsers.add_parser("approve", help="inspect and approve one prepared send")
@@ -69,6 +76,10 @@ def main() -> None:
     if args.command == "auth":
         store = WindowsKeyringStore()
         if args.action == "set":
+            if args.kind == "imap" and not args.confirm_imap_full:
+                parser.error(
+                    "verify the Yandex app has mail:imap_full, then pass --confirm-imap-full"
+                )
             sender_email = ""
             if args.kind == "smtp":
                 try:
@@ -101,9 +112,13 @@ def main() -> None:
                 parser.error(str(exc))
             if args.kind == "smtp":
                 store.set("yandex_smtp_email", sender_email)
+            elif args.kind == "imap":
+                store.set("yandex_imap_scope", "mail:imap_full")
             print(f"Stored {args.kind} token in Windows Credential Manager.")
         else:
             delete_oauth_token(store, f"yandex_{args.kind}")
+            if args.kind == "imap":
+                store.delete("yandex_imap_scope")
             print(f"Deleted {args.kind} token from Windows Credential Manager.")
         return
 
@@ -156,6 +171,21 @@ def main() -> None:
             email, smtp_token, on_auth_failure=smtp_token.invalidate
         ).verify_authorization()
         print("SMTP authorization succeeded. No message was sent.")
+        return
+
+    if args.command == "verify-imap":
+        store = WindowsKeyringStore()
+        try:
+            email = resolve_yandex_email(store)
+        except ValueError as exc:
+            parser.error(str(exc))
+        if not email:
+            parser.error("YANDEX_EMAIL is not configured in the process or Credential Manager")
+        if store.get("yandex_imap_scope") != "mail:imap_full":
+            parser.error("confirm mail:imap_full through 'easy-mail auth imap set' first")
+        imap_token = OAuthTokenProvider("yandex_imap", store)
+        mailbox = YandexSentArchiver(email, imap_token).verify_authorization()
+        print(f"IMAP authorization succeeded; special-use Sent mailbox: {mailbox}.")
         return
 
     if args.synthetic_mode and args.transport != "stdio":

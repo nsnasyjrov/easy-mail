@@ -28,6 +28,8 @@ from easy_mail.models import (
     EmailDraft,
 )
 from easy_mail.outbox import OutboxService
+from easy_mail.protected_payload import ProtectedPayloadStore
+from easy_mail.sent_archive import YandexSentArchiver
 from easy_mail.smtp import SmtpAdapter
 from easy_mail.storage import OperationState, OutboxJournal
 from easy_mail.yandex_mcp import DEFAULT_YANDEX_MCP_URL, RemoteYandexMailClient, YandexMailAdapter
@@ -94,7 +96,24 @@ class MailGateway:
             self.smtp = SmtpAdapter(
                 self.email, self.smtp_token, on_auth_failure=self.smtp_token.invalidate
             )
-        self.outbox = OutboxService(OutboxJournal(self.data_dir / "outbox.sqlite3"), self.smtp)
+        journal = OutboxJournal(self.data_dir / "outbox.sqlite3")
+        self.outbox = OutboxService(
+            journal,
+            self.smtp,
+            sent_archiver=(
+                None
+                if synthetic_mode
+                else YandexSentArchiver(
+                    self.email,
+                    OAuthTokenProvider("yandex_imap", self.store),
+                    append_scope_confirmed=lambda: self.store.get("yandex_imap_scope")
+                    == "mail:imap_full",
+                )
+            ),
+            protected_payloads=(
+                None if synthetic_mode else ProtectedPayloadStore(self.data_dir / "mime-recovery")
+            ),
+        )
         self.mcp_url = (
             DEFAULT_YANDEX_MCP_URL
             if synthetic_mode
@@ -286,6 +305,14 @@ class MailGateway:
         async def mail_get_send_status(operation_id: str) -> dict[str, Any]:
             """Return the durable SMTP outcome; accepted is not delivered."""
             return self.outbox.status(_validate_identifier(operation_id)).model_dump()
+
+        @server.tool(annotations=sensitive)
+        async def mail_verify_sent_copy(operation_id: str) -> dict[str, Any]:
+            """Reconcile only the Sent copy; this never resubmits the message over SMTP."""
+            result = await asyncio.to_thread(
+                self.outbox.verify_sent_copy, _validate_identifier(operation_id)
+            )
+            return result.model_dump()
 
         @server.tool(annotations=read_only)
         async def mail_list_outbound_history(limit: int = 50) -> list[dict[str, Any]]:
