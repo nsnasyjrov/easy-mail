@@ -6,7 +6,7 @@ import re
 import tempfile
 from ctypes import wintypes
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol, cast
 
 
 class PayloadProtector(Protocol):
@@ -37,17 +37,15 @@ class WindowsDpapiProtector:
         source_buffer = (ctypes.c_ubyte * len(payload)).from_buffer_copy(payload)
         source = DataBlob(len(payload), source_buffer)
         output = DataBlob()
-        crypt = (
-            ctypes.windll.crypt32.CryptProtectData
-            if protect
-            else ctypes.windll.crypt32.CryptUnprotectData
-        )
+        windll = cast(Any, ctypes).windll
+        crypt32 = windll.crypt32
+        crypt = crypt32.CryptProtectData if protect else crypt32.CryptUnprotectData
         if not crypt(ctypes.byref(source), None, None, None, None, 0x1, ctypes.byref(output)):
             raise RuntimeError("Windows DPAPI could not protect local MIME data")
         try:
             return ctypes.string_at(output.pbData, output.cbData)
         finally:
-            ctypes.windll.kernel32.LocalFree(output.pbData)
+            windll.kernel32.LocalFree(output.pbData)
 
 
 class ProtectedPayloadStore:
