@@ -1,0 +1,22 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "easy-mail-outbound": {
+      "type": "stdio",
+      "command": "powershell.exe",
+      "env": {
+        "EASY_MAIL_REPO_ROOT": "%USERPROFILE%\\Documents\\ChatGPT\\Easy Mail CS"
+      },
+      "args": [
+        "-NoLogo",
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "${PLUGIN_ROOT}/start.ps1"
+      ],
+      "cwd": "${PLUGIN_ROOT}"
+    }
+  }
+}

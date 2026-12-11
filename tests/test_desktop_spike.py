@@ -29,12 +29,19 @@ def test_copied_desktop_plugin_starts_isolated_synthetic_stdio_server(tmp_path):
     assert "$env:EASY_MAIL_REPO_ROOT" in launcher
     assert "--synthetic-mode" in launcher
     assert "Join-Path $PSScriptRoot '..\\..\\..'" not in launcher
+    runtime_root = REPO_ROOT
+    if not (runtime_root / ".venv" / "Scripts" / "easy-mail.exe").is_file():
+        runtime_root = Path.home() / "Documents" / "ChatGPT" / "Easy Mail CS"
+    assert (runtime_root / ".venv" / "Scripts" / "easy-mail.exe").is_file()
 
     parameters = StdioServerParameters(
         command=server_config["command"],
         args=args,
         cwd=plugin_copy,
-        env={"EASY_MAIL_REPO_ROOT": str(REPO_ROOT)},
+        env={
+            "EASY_MAIL_REPO_ROOT": str(runtime_root),
+            "PYTHONPATH": str(REPO_ROOT / "src"),
+        },
     )
 
     async def inspect_plugin():

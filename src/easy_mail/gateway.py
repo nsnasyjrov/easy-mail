@@ -15,7 +15,12 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from pydantic import AnyHttpUrl, TypeAdapter
 
-from easy_mail.auth import OAuthTokenProvider, SecretStore, WindowsKeyringStore
+from easy_mail.auth import (
+    OAuthTokenProvider,
+    SecretStore,
+    WindowsKeyringStore,
+    resolve_yandex_email,
+)
 from easy_mail.models import (
     MAX_ATTACHMENT_BYTES,
     MAX_TOTAL_ATTACHMENT_BYTES,
@@ -79,7 +84,7 @@ class MailGateway:
         else:
             self.data_dir = data_dir or default_data_dir()
             self.store = store or WindowsKeyringStore()
-            self.email = os.getenv("YANDEX_EMAIL", "")
+            self.email = resolve_yandex_email(self.store)
         self.mcp_token = OAuthTokenProvider("yandex_mcp", self.store)
         self.smtp_token = OAuthTokenProvider("yandex_smtp", self.store)
         self.smtp: SmtpAdapter | _SyntheticSmtpSender
@@ -191,6 +196,7 @@ class MailGateway:
             attachments: list[dict[str, str]] | None = None,
         ) -> dict[str, Any]:
             """Prepare immutable email content and return a preview plus confirmation digest."""
+            _require_sender(self.email)
             draft = _make_draft(
                 to, subject, body, cc, bcc, message_id, in_reply_to, references, attachments
             )
@@ -208,6 +214,7 @@ class MailGateway:
             references: list[str] | None = None,
         ) -> dict[str, Any]:
             """Prepare a local draft; sender is fixed by local configuration."""
+            _require_sender(self.email)
             draft = _make_draft(
                 to, subject, body, cc, bcc, None, in_reply_to, references, None
             )
@@ -295,6 +302,7 @@ class MailGateway:
         @server.tool(annotations=sensitive)
         async def prepare_reply(message_id: str, body: str) -> dict[str, Any]:
             """Prepare a reply using the source message's sender and threading headers."""
+            _require_sender(self.email)
             message_id = _validate_identifier(message_id)
             source = await self.yandex().get_message(message_id)
             message = _parse_yandex_message(source)
@@ -370,6 +378,11 @@ def _validate_identifier(value: str) -> str:
     if not value or len(value) > 500 or any(ord(char) < 32 for char in value):
         raise ValueError("invalid identifier")
     return value
+
+
+def _require_sender(email: str) -> None:
+    if not email:
+        raise RuntimeError("YANDEX_EMAIL is not configured in the process or Credential Manager")
 
 
 def _make_draft(

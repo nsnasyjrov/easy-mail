@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 import getpass
-import os
 import secrets
 import sys
 import tempfile
@@ -13,11 +12,20 @@ from unicodedata import category
 from easy_mail.approval import ApprovalChannelClient, ApprovalChannelServer
 from easy_mail.auth import (
     OAuthTokenProvider,
+    SecretStore,
     WindowsKeyringStore,
     delete_oauth_token,
+    resolve_yandex_email,
     set_oauth_token,
+    validate_yandex_email,
 )
 from easy_mail.gateway import MailGateway, create_server
+from easy_mail.models import (
+    MAX_ATTACHMENT_BYTES,
+    MAX_TOTAL_ATTACHMENT_BYTES,
+    AttachmentInput,
+    EmailDraft,
+)
 from easy_mail.smtp import SmtpAdapter
 
 
@@ -41,6 +49,7 @@ def main() -> None:
         "--stdin", action="store_true", dest="token_from_stdin", help="read token from a pipe"
     )
     auth.add_argument("--expires-in", type=int, help="optional provider token lifetime in seconds")
+    auth.add_argument("--email", help="local Yandex sender address (smtp only)")
     gateway_auth = subparsers.add_parser("auth-gateway", help="configure local HTTP bearer token")
     gateway_auth.add_argument("action", choices=("set", "delete"))
     subparsers.add_parser("verify-smtp", help="check SMTP authorization without sending")
@@ -48,6 +57,9 @@ def main() -> None:
     send_control.add_argument("action", choices=("enable", "disable"))
     approve = subparsers.add_parser("approve", help="inspect and approve one prepared send")
     approve.add_argument("operation_id")
+    subparsers.add_parser(
+        "terminal-send", help="prepare, locally approve, and send one email from this terminal"
+    )
     reconcile = subparsers.add_parser(
         "reconcile", help="reconcile an unknown SMTP result after checking the Sent folder"
     )
@@ -57,6 +69,22 @@ def main() -> None:
     if args.command == "auth":
         store = WindowsKeyringStore()
         if args.action == "set":
+            sender_email = ""
+            if args.kind == "smtp":
+                try:
+                    sender_email = args.email or resolve_yandex_email(store)
+                except ValueError as exc:
+                    parser.error(str(exc))
+                if not sender_email:
+                    if args.token_from_stdin and not sys.stdin.isatty():
+                        parser.error(
+                            "SMTP --stdin requires --email or a configured YANDEX_EMAIL"
+                        )
+                    sender_email = input("Yandex mailbox email: ").strip()
+                try:
+                    sender_email = validate_yandex_email(sender_email)
+                except ValueError as exc:
+                    parser.error(str(exc))
             if args.token_from_stdin:
                 if sys.stdin.isatty():
                     parser.error("--stdin requires a pipe; do not type the token into the console")
@@ -71,6 +99,8 @@ def main() -> None:
                 set_oauth_token(store, f"yandex_{args.kind}", token, args.expires_in)
             except ValueError as exc:
                 parser.error(str(exc))
+            if args.kind == "smtp":
+                store.set("yandex_smtp_email", sender_email)
             print(f"Stored {args.kind} token in Windows Credential Manager.")
         else:
             delete_oauth_token(store, f"yandex_{args.kind}")
@@ -104,6 +134,9 @@ def main() -> None:
             args.operation_id, client=ApprovalChannelClient(WindowsKeyringStore())
         )
         return
+    if args.command == "terminal-send":
+        terminal_send(store=WindowsKeyringStore())
+        return
     if args.command == "reconcile":
         reconcile_unknown_operation(
             args.operation_id, client=ApprovalChannelClient(WindowsKeyringStore())
@@ -112,7 +145,12 @@ def main() -> None:
 
     if args.command == "verify-smtp":
         store = WindowsKeyringStore()
-        email = os.getenv("YANDEX_EMAIL", "")
+        try:
+            email = resolve_yandex_email(store)
+        except ValueError as exc:
+            parser.error(str(exc))
+        if not email:
+            parser.error("YANDEX_EMAIL is not configured in the process or Credential Manager")
         smtp_token = OAuthTokenProvider("yandex_smtp", store)
         SmtpAdapter(
             email, smtp_token, on_auth_failure=smtp_token.invalidate
@@ -190,6 +228,78 @@ def approve_operation(
     client.approve(preview.operation_id, preview.digest)
     output_fn("Local approval recorded. The MCP client may now request sending if enabled.")
     return True
+
+
+def terminal_send(
+    *,
+    store: SecretStore,
+    input_fn: Callable[[str], str] = input,
+    output_fn: Callable[[str], None] = print,
+) -> None:
+    """Use the local outbox and the existing loopback approval channel without a plugin host."""
+    if not sys.stdin.isatty():
+        raise RuntimeError("terminal-send requires an interactive local terminal")
+    gateway = MailGateway(store=store)
+    approval_server: ApprovalChannelServer | None = None
+    try:
+        if not gateway.email:
+            raise RuntimeError("configure YANDEX_EMAIL with 'easy-mail auth smtp set' first")
+        if not gateway.send_enabled:
+            raise RuntimeError(
+                "sending is disabled; explicitly enable it with 'easy-mail send enable'"
+            )
+        output_fn("Recipients (comma-separated):")
+        recipients = [value.strip() for value in input_fn("").split(",") if value.strip()]
+        subject = input_fn("Subject: ")
+        output_fn("Body (enter a single dot on a line to finish):")
+        body_lines: list[str] = []
+        while (line := input_fn("")) != ".":
+            body_lines.append(line)
+        attachments: list[AttachmentInput] = []
+        total_size = 0
+        while path_value := input_fn("XLSX attachment path (blank to finish): ").strip():
+            path = Path(path_value).expanduser()
+            if path.suffix.casefold() != ".xlsx" or not path.is_file():
+                raise ValueError("each attachment must be an existing .xlsx file")
+            size = path.stat().st_size
+            if size > MAX_ATTACHMENT_BYTES or total_size + size > MAX_TOTAL_ATTACHMENT_BYTES:
+                raise ValueError("XLSX attachment size limit exceeded")
+            total_size += size
+            attachments.append(
+                AttachmentInput(
+                    filename=path.name,
+                    content_type=(
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                    ),
+                    data=path.read_bytes(),
+                )
+            )
+        draft = EmailDraft(
+            to=recipients,
+            subject=subject,
+            body="\n".join(body_lines),
+            attachments=attachments,
+        )
+        preview = gateway.outbox.prepare(draft, sender_email=gateway.email)
+        approval_server = ApprovalChannelServer(gateway.outbox, store).start()
+        if not approve_operation(
+            preview.operation_id,
+            client=ApprovalChannelClient(store),
+            input_fn=input_fn,
+            output_fn=output_fn,
+        ):
+            gateway.outbox.cancel(preview.operation_id, expected_revision=preview.revision)
+            output_fn("Draft cancelled; no message was sent.")
+            return
+        if not gateway.send_enabled:
+            raise RuntimeError("sending was disabled during approval; no message was sent")
+        result = gateway.outbox.send(preview.operation_id, expected_revision=preview.revision)
+        output_fn(f"Status: {result.state}")
+        output_fn(result.detail)
+    finally:
+        if approval_server is not None:
+            approval_server.close()
+        gateway.close()
 
 
 def reconcile_unknown_operation(

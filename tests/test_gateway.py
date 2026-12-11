@@ -118,6 +118,60 @@ def test_sending_is_disabled_by_default(tmp_path):
     assert gateway.send_enabled is False
 
 
+def test_gateway_resolves_sender_from_credential_store_outside_shell_environment(
+    tmp_path, monkeypatch
+):
+    store = MemorySecretStore()
+    store.set("yandex_smtp_email", "owner@example.test")
+    monkeypatch.delenv("YANDEX_EMAIL", raising=False)
+    gateway = MailGateway(data_dir=tmp_path, store=store)
+    server = create_server(gateway)
+
+    async def get_status():
+        async with create_connected_server_and_client_session(server) as client:
+            return await client.call_tool("get_mail_status", {})
+
+    status = asyncio.run(get_status()).structuredContent
+
+    assert status["configured"] is True
+    assert status["mailbox"] == "owner@example.test"
+    assert status["send_enabled"] is False
+
+
+def test_outbound_prepare_fails_closed_without_sender(tmp_path, monkeypatch):
+    store = MemorySecretStore()
+    monkeypatch.delenv("YANDEX_EMAIL", raising=False)
+    gateway = MailGateway(data_dir=tmp_path, store=store)
+    server = create_server(gateway)
+
+    async def prepare():
+        async with create_connected_server_and_client_session(server) as client:
+            return await client.call_tool(
+                "mail_prepare_draft",
+                {
+                    "idempotency_key": "missing-sender",
+                    "to": ["recipient@example.test"],
+                    "subject": "Report",
+                    "body": "Body",
+                },
+            )
+
+    result = asyncio.run(prepare())
+
+    assert result.isError is True
+    assert gateway.outbox.list_history() == []
+
+
+@pytest.mark.parametrize("email", ["not-an-email", "owner@example.test\nBcc:x@y.test"])
+def test_gateway_rejects_invalid_sender_configuration(tmp_path, monkeypatch, email):
+    store = MemorySecretStore()
+    store.set("yandex_smtp_email", "valid@example.test")
+    monkeypatch.setenv("YANDEX_EMAIL", email)
+
+    with pytest.raises(ValueError, match="YANDEX_EMAIL is invalid"):
+        MailGateway(data_dir=tmp_path, store=store)
+
+
 def test_mcp_client_cannot_enable_outbound_send(tmp_path):
     gateway = MailGateway(data_dir=tmp_path, store=MemorySecretStore())
     preview = gateway.outbox.prepare(
