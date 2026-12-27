@@ -6,9 +6,10 @@ from datetime import UTC, datetime, timedelta
 from threading import Event
 
 import pytest
+from synthetic_outbox import synthetic_outbox_service as OutboxService
 
 from easy_mail.models import AttachmentInput, EmailDraft
-from easy_mail.outbox import DeliveryUnknown, OperationState, OutboxError, OutboxService
+from easy_mail.outbox import DeliveryUnknown, OperationState, OutboxError
 from easy_mail.protected_payload import ProtectedPayloadStore
 from easy_mail.smtp import PreparedSmtpMessage
 from easy_mail.storage import OutboxJournal

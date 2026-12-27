@@ -222,8 +222,14 @@ def test_new_mcp_send_tool_rejects_unapproved_request(tmp_path):
     assert gateway.outbox.status(preview.operation_id).state == OperationState.PREPARED
 
 
-def test_repeated_mcp_send_returns_structured_status_without_smtp_replay(tmp_path):
-    gateway = MailGateway(data_dir=tmp_path, store=MemorySecretStore())
+def test_repeated_mcp_send_returns_structured_status_without_smtp_replay(
+    tmp_path, monkeypatch, activate_outbound_policy
+):
+    monkeypatch.delenv("YANDEX_EMAIL", raising=False)
+    store = MemorySecretStore()
+    store.set("yandex_smtp_email", "sender@example.test")
+    activate_outbound_policy(tmp_path, store)
+    gateway = MailGateway(data_dir=tmp_path, store=store)
     gateway.outbox._protected_payloads = ProtectedPayloadStore(
         tmp_path / "mime-recovery",
         protector=type(
@@ -339,9 +345,9 @@ def test_synthetic_mode_isolated_from_real_credentials_mail_and_smtp(monkeypatch
         )
         gateway.outbox.approve_local(preview.operation_id, preview.digest)
         gateway.store.set("send_enabled", "true")
-        with pytest.raises(PermissionError, match="synthetic mode forbids SMTP"):
+        with pytest.raises(RuntimeError, match="send_disabled"):
             gateway.outbox.send(preview.operation_id)
-        assert gateway.outbox.status(preview.operation_id).state == OperationState.FAILED
+        assert gateway.outbox.status(preview.operation_id).state == OperationState.CONFIRMED
     finally:
         gateway.close()
     assert not synthetic_data_dir.exists()

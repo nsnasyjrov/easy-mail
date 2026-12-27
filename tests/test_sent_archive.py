@@ -10,9 +10,10 @@ from zipfile import ZipFile
 
 import pytest
 from openpyxl import Workbook
+from synthetic_outbox import synthetic_outbox_service as OutboxService
 
 from easy_mail.models import AttachmentInput, EmailDraft
-from easy_mail.outbox import OperationState, OutboxService
+from easy_mail.outbox import OperationState
 from easy_mail.protected_payload import ProtectedPayloadStore
 from easy_mail.sent_archive import (
     SentArchiveError,

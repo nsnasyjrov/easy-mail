@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hmac
 import sqlite3
 import threading
 import uuid
@@ -32,6 +33,13 @@ class OutboxError(RuntimeError):
 
 class OutboxInstanceLocked(OutboxError):
     pass
+
+
+@dataclass(frozen=True)
+class SendAuthorization:
+    policy_sha256: str
+    max_per_utc_day: int
+    mode: str
 
 
 @dataclass(frozen=True)
@@ -105,6 +113,24 @@ class OutboxJournal:
                 outcome TEXT NOT NULL CHECK(outcome IN ('found', 'not_found')),
                 reconciled_at TEXT NOT NULL,
                 FOREIGN KEY(operation_id) REFERENCES send_operations(operation_id)
+            )"""
+        )
+        self._db.execute(
+            """CREATE TABLE IF NOT EXISTS send_authorizations (
+                operation_id TEXT PRIMARY KEY,
+                policy_sha256 TEXT NOT NULL,
+                mode TEXT NOT NULL,
+                claimed_at TEXT NOT NULL
+            )"""
+        )
+        self._db.execute(
+            """CREATE TABLE IF NOT EXISTS authorization_audit (
+                id INTEGER PRIMARY KEY,
+                operation_id TEXT NOT NULL,
+                decision TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                policy_sha256 TEXT,
+                recorded_at TEXT NOT NULL
             )"""
         )
         # Normalize the internal name used by pre-EM-002-A journals.
@@ -290,7 +316,14 @@ class OutboxJournal:
             raise OutboxError("confirmation has expired")
         return self.get(operation_id)
 
-    def claim_send(self, operation_id: str) -> JournalEntry:
+    def claim_send(
+        self,
+        operation_id: str,
+        *,
+        expected_revision: int | None = None,
+        expected_digest: str | None = None,
+        authorization: SendAuthorization | None = None,
+    ) -> JournalEntry:
         expired = False
         with self._lock, self._db:
             if self._has_unresolved_smtp_outcome_locked():
@@ -298,29 +331,88 @@ class OutboxJournal:
                     "an unresolved SMTP outcome blocks sending; reconcile it locally first"
                 )
             entry = self.get(operation_id)
-            if entry.state is not OperationState.CONFIRMED:
+            allowed = {OperationState.CONFIRMED}
+            if authorization is not None and authorization.mode == "policy":
+                allowed.add(OperationState.PREPARED)
+            if entry.state not in allowed:
                 raise OutboxError(f"operation must be confirmed before send (state: {entry.state})")
+            if expected_revision is not None and entry.revision != expected_revision:
+                raise OutboxError("stale operation revision; send was rejected")
+            if expected_digest is not None and not hmac.compare_digest(
+                entry.digest, expected_digest
+            ):
+                raise OutboxError("operation digest changed; send was rejected")
             if entry.expires_at <= _utc_now():
                 self._set_state(operation_id, OperationState.EXPIRED)
                 expired = True
-            if expired:
-                cursor = None
             else:
+                now = _utc_now().isoformat()
+                if authorization is not None:
+                    if (
+                        authorization.mode not in {"policy", "local_review"}
+                        or authorization.max_per_utc_day < 1
+                        or not authorization.policy_sha256
+                    ):
+                        raise OutboxError("invalid send authorization")
+                    count = self._db.execute(
+                        "SELECT COUNT(*) FROM send_authorizations "
+                        "WHERE substr(claimed_at, 1, 10) = ?",
+                        (now[:10],),
+                    ).fetchone()[0]
+                    if count >= authorization.max_per_utc_day:
+                        raise OutboxError("outbound daily send limit reached")
+                    self._db.execute(
+                        "INSERT INTO send_authorizations VALUES (?, ?, ?, ?)",
+                        (operation_id, authorization.policy_sha256, authorization.mode, now),
+                    )
+                    self._audit_authorization_locked(
+                        operation_id,
+                        "allowed",
+                        authorization.mode,
+                        authorization.policy_sha256,
+                        now,
+                    )
                 cursor = self._db.execute(
                     "UPDATE send_operations SET state = ?, updated_at = ? "
-                    "WHERE operation_id = ? AND state = ?",
+                    "WHERE operation_id = ? AND state = ? AND revision = ? AND digest = ?",
                     (
                         OperationState.SENDING,
-                        _utc_now().isoformat(),
+                        now,
                         operation_id,
-                        OperationState.CONFIRMED,
+                        entry.state,
+                        entry.revision,
+                        entry.digest,
                     ),
                 )
-            if not expired and cursor is not None and cursor.rowcount != 1:
-                raise OutboxError("operation was already claimed")
+                if cursor.rowcount != 1:
+                    raise OutboxError("operation was already claimed")
         if expired:
             raise OutboxError("confirmation has expired")
         return self.get(operation_id)
+
+    def record_authorization_denial(self, operation_id: str, reason: str) -> None:
+        with self._lock, self._db:
+            self._audit_authorization_locked(
+                operation_id, "denied", reason, None, _utc_now().isoformat()
+            )
+
+    def _audit_authorization_locked(
+        self,
+        operation_id: str,
+        decision: str,
+        reason: str,
+        policy_sha256: str | None,
+        recorded_at: str,
+    ) -> None:
+        self._db.execute(
+            "INSERT INTO authorization_audit "
+            "(operation_id, decision, reason, policy_sha256, recorded_at) VALUES (?, ?, ?, ?, ?)",
+            (operation_id, decision, reason, policy_sha256, recorded_at),
+        )
+        self._db.execute(
+            "DELETE FROM authorization_audit WHERE id <= "
+            "(SELECT COALESCE(MAX(id), 0) - 1000 FROM authorization_audit)"
+        )
 
     def has_unresolved_smtp_outcome(self) -> bool:
         with self._lock:
@@ -413,6 +505,7 @@ class OutboxJournal:
         current = self.get(operation_id).state
         allowed = {
             OperationState.PREPARED: {
+                OperationState.SENDING,
                 OperationState.CONFIRMED,
                 OperationState.FAILED,
                 OperationState.EXPIRED,

@@ -51,11 +51,24 @@ HTTP is fixed to `127.0.0.1` and requires the locally configured Bearer token. D
 
 ## Sending safety
 
-Sending is disabled by default. `prepare_email` and `prepare_reply` create an immutable preview, Message-ID and digest. To approve, run `easy-mail approve <operation_id>` in a local terminal and inspect sender, all recipients, subject, body, thread headers, attachments, hashes, digest and expiry. The terminal records approval only after the exact `SEND <operation_id> <digest>` is typed. MCP has no approval token or approval capability; the old `confirm_send` tool always rejects.
+Sending is disabled until the owner activates a bounded local policy. Use
+`easy-mail policy enable --file <reviewed-policy.json>` in an interactive local terminal.
+The policy specifies exact senders and recipients, attachment restrictions, a UTC daily
+limit and expiry. It is bound to the reviewed file in Windows Credential Manager.
+`easy-mail policy disable` revokes it and disables sending. See
+[EM-002-C setup](docs/specs/EM-002C-outbound-automation.md) for the schema and tunnel launcher.
 
-Only then, if outbound sending has separately been enabled with `easy-mail send enable`, may an MCP client request `send_email`. Disable it with `easy-mail send disable`. Approval is bound to the operation, sender, recipients, message content, attachment hashes, Message-ID and journaled expiry, and can be used once. SMTP acceptance does not prove recipient delivery. An uncertain result becomes `unknown` and is never retried automatically.
+For an allowed new draft, use `mail_prepare_draft`, optionally
+`mail_add_attachment` or `mail_update_draft`, then `mail_request_send` with the latest
+revision. Platform write confirmations remain in effect. Replies originating from incoming
+mail require local review with `easy-mail approve <operation_id>`. The MCP
+`confirm_send` endpoint cannot approve anything. All send routes enforce the same policy.
+SMTP acceptance does not prove delivery. An uncertain result becomes `unknown` and is
+never retried automatically.
 
-SQLite stores only operation IDs, digests, state, expiry and Message-ID. Draft bodies and attachments remain in bounded memory and expire. An OS-level lock gives one process ownership of the outbox; after a crash, in-flight sends become `unknown`.
+SQLite stores operation and authorization metadata. Draft bodies and attachments remain
+in bounded memory. An OS-level lock gives one process ownership of the outbox. Recovery
+marks interrupted sends unknown and blocks subsequent sends until local reconciliation.
 
 ## EM-001 ChatGPT read-only integration
 

@@ -9,6 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 from unicodedata import category
 
+from easy_mail import __version__
 from easy_mail.approval import ApprovalChannelClient, ApprovalChannelServer
 from easy_mail.auth import (
     OAuthTokenProvider,
@@ -19,18 +20,36 @@ from easy_mail.auth import (
     set_oauth_token,
     validate_yandex_email,
 )
-from easy_mail.gateway import MailGateway, create_server
+from easy_mail.gateway import MailGateway, create_server, default_data_dir
 from easy_mail.models import (
     MAX_ATTACHMENT_BYTES,
     MAX_TOTAL_ATTACHMENT_BYTES,
     AttachmentInput,
     EmailDraft,
 )
+from easy_mail.outbound_policy import (
+    LocalOutboundAuthorizer,
+    PolicyDenied,
+    disable_policy,
+    install_policy,
+    parse_policy,
+    read_policy_bytes,
+)
+from easy_mail.runtime import source_fingerprint
 from easy_mail.sent_archive import YandexSentArchiver
 from easy_mail.smtp import SmtpAdapter
+from easy_mail.tunnel import TunnelLaunchError
 
 
 def main() -> None:
+    try:
+        _main()
+    except (PolicyDenied, TunnelLaunchError) as exc:
+        print(f"Easy Mail: {exc}", file=sys.stderr)
+        raise SystemExit(2) from None
+
+
+def _main() -> None:
     parser = argparse.ArgumentParser(prog="easy-mail")
     subparsers = parser.add_subparsers(dest="command", required=True)
     serve = subparsers.add_parser("serve", help="run the local MCP server")
@@ -62,6 +81,30 @@ def main() -> None:
     subparsers.add_parser("verify-imap", help="check IMAP Sent-folder access without changing mail")
     send_control = subparsers.add_parser("send", help="enable or disable outbound SMTP locally")
     send_control.add_argument("action", choices=("enable", "disable"))
+    policy = subparsers.add_parser("policy", help="manage the local outbound policy")
+    policy_actions = policy.add_subparsers(dest="action", required=True)
+    policy_enable = policy_actions.add_parser(
+        "enable", help="install and activate a reviewed policy"
+    )
+    policy_enable.add_argument("--file", type=Path, required=True)
+    policy_actions.add_parser("disable", help="revoke the policy and disable sending")
+    policy_actions.add_parser("status", help="show the effective local authorization state")
+    tunnel_key = subparsers.add_parser("tunnel-key", help="manage the local tunnel runtime key")
+    tunnel_key.add_argument("action", choices=("set", "delete", "status"))
+    tunnel = subparsers.add_parser("tunnel", help="local tunnel launcher helpers")
+    tunnel_actions = tunnel.add_subparsers(dest="action", required=True)
+    configure = tunnel_actions.add_parser(
+        "configure", help="point an existing profile at this build"
+    )
+    configure.add_argument("--profile", type=Path, required=True)
+    configure.add_argument("--gateway", type=Path, required=True)
+    launch = tunnel_actions.add_parser("run", help="run the configured tunnel in the foreground")
+    launch.add_argument("--client", type=Path, required=True)
+    launch.add_argument("--profile", type=Path, required=True)
+    launch.add_argument("--working-directory", type=Path, required=True)
+    launch.add_argument("--log", type=Path, required=True)
+    launch.add_argument("--no-prompt", action="store_true", help="never prompt for a key")
+    subparsers.add_parser("version", help="show the application version and source fingerprint")
     approve = subparsers.add_parser("approve", help="inspect and approve one prepared send")
     approve.add_argument("operation_id")
     subparsers.add_parser(
@@ -132,9 +175,81 @@ def main() -> None:
             store.set("gateway_http_token", token)
             print(f"Configure this bearer token in the local client: {token}")
         return
+    if args.command == "version":
+        print(f"Easy Mail {__version__} source_sha256={source_fingerprint()}")
+        return
+
+    if args.command == "policy":
+        store = WindowsKeyringStore()
+        path = default_data_dir() / "outbound-policy.json"
+        if args.action == "disable":
+            disable_policy(store)
+            print("Outbound policy revoked; sending is disabled.")
+        elif args.action == "status":
+            authorizer = LocalOutboundAuthorizer(
+                path, store, "", lambda: store.get("send_enabled") == "true"
+            )
+            print(f"Outbound authorization: {authorizer.status()}")
+        else:
+            if not sys.stdin.isatty():
+                parser.error("policy activation requires an interactive local terminal")
+            data = read_policy_bytes(args.file)
+            reviewed = parse_policy(data)
+            print("Review the policy before activation.")
+            print(f"Senders: {safe_terminal_text(', '.join(reviewed.senders))}")
+            print(f"Recipients: {safe_terminal_text(', '.join(reviewed.recipients))}")
+            print(f"CC allowed: {reviewed.allow_cc}; BCC allowed: {reviewed.allow_bcc}")
+            print(f"Maximum sends per UTC day: {reviewed.max_sends_per_utc_day}")
+            print(f"Maximum attachments: {reviewed.max_attachments}")
+            print(f"Maximum total attachment bytes: {reviewed.max_total_attachment_bytes}")
+            print(f"Content types: {', '.join(reviewed.content_types) or '(none)'}")
+            print(f"Expires at: {reviewed.expires_at.isoformat()}")
+            if input("Type ENABLE OUTBOUND POLICY to activate: ") != "ENABLE OUTBOUND POLICY":
+                parser.error("policy activation cancelled")
+            install_policy(path, store, data)
+            print("Outbound policy activated locally.")
+        return
+
+    if args.command == "tunnel-key":
+        store = WindowsKeyringStore()
+        if args.action == "status":
+            print(f"Tunnel runtime key configured: {bool(store.get('tunnel_runtime_api_key'))}")
+        elif args.action == "delete":
+            store.delete("tunnel_runtime_api_key")
+            print("Tunnel runtime key deleted.")
+        else:
+            from easy_mail.tunnel import read_runtime_key
+
+            key = read_runtime_key(store, prompt=True, use_environment=False)
+            store.set("tunnel_runtime_api_key", key)
+            print("Tunnel runtime key stored in Windows Credential Manager.")
+        return
+
+    if args.command == "tunnel":
+        from easy_mail.tunnel import configure_profile, run_tunnel
+
+        if args.action == "configure":
+            configure_profile(args.profile, args.gateway)
+            print("Existing Easy Mail tunnel profile updated.")
+        else:
+            code = run_tunnel(
+                args.client,
+                args.profile,
+                args.working_directory,
+                args.log,
+                WindowsKeyringStore(),
+                prompt=not args.no_prompt,
+            )
+            raise SystemExit(code)
+        return
+
     if args.command == "send":
         store = WindowsKeyringStore()
         if args.action == "enable":
+            authorizer = LocalOutboundAuthorizer(
+                default_data_dir() / "outbound-policy.json", store, "", lambda: True
+            )
+            authorizer.active_policy()
             phrase = input("Type ENABLE OUTBOUND EMAIL to enable local SMTP sends: ")
             if phrase != "ENABLE OUTBOUND EMAIL":
                 parser.error("send enable phrase did not match")

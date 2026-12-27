@@ -1,5 +1,9 @@
 # Easy Mail Status
 
+## EM-002-C — Outbound automation
+
+**State: implemented and locally verified with synthetic sends.** Owner-activated policy replaces per-send CLI approval for allowed drafts. The Windows shortcut is installed locally. Hosted tunnel acceptance is blocked by the missing runtime key. Real sending remains inactive and requires separate acceptance. See [setup and limits](docs/specs/EM-002C-outbound-automation.md) and [handoff](HANDOFF.md).
+
 ## EM-001 — ChatGPT Read-only Mail Integration
 
 **State: accepted and closed.** Independent live acceptance confirmed the read-only Mail MCP operations and a matching test-attachment SHA-256. No mail was sent, modified, or deleted. The existing private Mail Site and its secret were not changed during EM-003.

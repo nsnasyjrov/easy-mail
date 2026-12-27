@@ -5,11 +5,12 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
+from synthetic_outbox import synthetic_outbox_service as OutboxService
 
 from easy_mail.approval import ApprovalChannelClient, ApprovalChannelServer
 from easy_mail.cli import approve_operation, reconcile_unknown_operation
 from easy_mail.models import AttachmentInput, EmailDraft
-from easy_mail.outbox import DeliveryUnknown, OutboxService
+from easy_mail.outbox import DeliveryUnknown
 from easy_mail.storage import OperationState, OutboxJournal
 
 

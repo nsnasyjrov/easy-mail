@@ -14,12 +14,19 @@ from easy_mail.models import (
     OperationPreview,
     SendResult,
 )
+from easy_mail.outbound_policy import PolicyDenied
 from easy_mail.protected_payload import ProtectedPayloadStore
 from easy_mail.sent_archive import (
     YandexSentArchiver,
     attachment_manifest,
 )
-from easy_mail.storage import JournalEntry, OperationState, OutboxError, OutboxJournal
+from easy_mail.storage import (
+    JournalEntry,
+    OperationState,
+    OutboxError,
+    OutboxJournal,
+    SendAuthorization,
+)
 
 if TYPE_CHECKING:
     from easy_mail.smtp import PreparedSmtpMessage
@@ -27,6 +34,12 @@ if TYPE_CHECKING:
 
 class MailSender(Protocol):
     def send(self, draft: EmailDraft) -> str: ...
+
+
+class OutboundAuthorizer(Protocol):
+    def authorize(
+        self, draft: EmailDraft, sender: str | None, *, locally_confirmed: bool
+    ) -> SendAuthorization: ...
 
 
 class DeliveryUnknown(RuntimeError):
@@ -108,6 +121,7 @@ class OutboxService:
         *,
         sent_archiver: YandexSentArchiver | None = None,
         protected_payloads: ProtectedPayloadStore | None = None,
+        authorizer: OutboundAuthorizer | None = None,
         max_pending_drafts: int = 100,
         max_pending_bytes: int = 50 * 1024 * 1024,
     ) -> None:
@@ -115,9 +129,11 @@ class OutboxService:
         self._sender = sender
         self._sent_archiver = sent_archiver
         self._protected_payloads = protected_payloads
+        self._authorizer = authorizer
         self._drafts: dict[str, EmailDraft] = {}
         self._previews: dict[str, OperationPreview] = {}
         self._senders: dict[str, str | None] = {}
+        self._review_required: set[str] = set()
         self._max_pending_drafts = max_pending_drafts
         self._max_pending_bytes = max_pending_bytes
         self._pending_bytes = 0
@@ -130,11 +146,15 @@ class OutboxService:
         sender_email: str | None = None,
         expires_in: timedelta = timedelta(minutes=10),
         request_key: str | None = None,
+        requires_local_review: bool = False,
     ) -> OperationPreview:
         with self._lock:
-            return self._prepare(
+            preview = self._prepare(
                 draft, sender_email=sender_email, expires_in=expires_in, request_key=request_key
             )
+            if requires_local_review:
+                self._review_required.add(preview.operation_id)
+            return preview
 
     def _prepare(
         self,
@@ -348,7 +368,10 @@ class OutboxService:
         )
         if operation_id in self._previews:
             return self._previews[operation_id].model_copy(deep=True)
+        requires_local_review = old_operation_id in self._review_required
         self._forget(old_operation_id)
+        if requires_local_review:
+            self._review_required.add(operation_id)
         self._drafts[operation_id] = draft.model_copy(deep=True)
         self._pending_bytes += new_size
         self._senders[operation_id] = sender_email
@@ -429,6 +452,7 @@ class OutboxService:
                 if entry.state in {OperationState.PREPARED, OperationState.CONFIRMED}:
                     raise OutboxError("prepared email payload is unavailable; prepare it again")
                 return self.status(operation_id)
+            draft = draft.model_copy(deep=True)
             current = self._journal.get(operation_id)
             if current.state not in {OperationState.PREPARED, OperationState.CONFIRMED}:
                 return self.status(operation_id)
@@ -438,6 +462,25 @@ class OutboxService:
                 self._journal.fail(operation_id)
                 self._forget(operation_id)
                 raise OutboxError("prepared email changed after confirmation")
+            if (
+                operation_id in self._review_required
+                and current.state is not OperationState.CONFIRMED
+            ):
+                self._journal.record_authorization_denial(
+                    operation_id, "reply_requires_local_review"
+                )
+                raise PolicyDenied("reply_requires_local_review")
+            if self._authorizer is None:
+                raise OutboxError("outbound authorization is not configured")
+            try:
+                authorization = self._authorizer.authorize(
+                    draft,
+                    self._senders.get(operation_id),
+                    locally_confirmed=current.state is OperationState.CONFIRMED,
+                )
+            except PolicyDenied as exc:
+                self._journal.record_authorization_denial(operation_id, exc.reason)
+                raise
             prepared: PreparedSmtpMessage | None = None
             if self._sent_archiver is not None:
                 prepare_message = getattr(self._sender, "prepare_message", None)
@@ -454,9 +497,42 @@ class OutboxService:
                 prepared = prepare_message(draft)
                 if prepared.message_id != current.message_id:
                     raise OutboxError("prepared MIME Message-ID does not match outbox")
-                self._protected_payloads.put(operation_id, prepared.mime_bytes)
-            entry = self._journal.claim_send(operation_id)
+            # Recheck after potentially slow preflight, before the durable single-use claim.
             try:
+                authorization = self._authorizer.authorize(
+                    draft,
+                    self._senders.get(operation_id),
+                    locally_confirmed=current.state is OperationState.CONFIRMED,
+                )
+            except PolicyDenied as exc:
+                self._journal.record_authorization_denial(operation_id, exc.reason)
+                raise
+            try:
+                entry = self._journal.claim_send(
+                    operation_id,
+                    expected_revision=current.revision,
+                    expected_digest=current.digest,
+                    authorization=authorization,
+                )
+            except OutboxError:
+                self._journal.record_authorization_denial(operation_id, "claim_rejected")
+                raise
+            try:
+                # The claim is durable before creating recovery data, and recovery data is
+                # durable before SMTP. A crash at either boundary never replays SMTP.
+                if prepared is not None and self._protected_payloads is not None:
+                    self._protected_payloads.put(operation_id, prepared.mime_bytes)
+                try:
+                    final = self._authorizer.authorize(
+                        draft,
+                        self._senders.get(operation_id),
+                        locally_confirmed=current.state is OperationState.CONFIRMED,
+                    )
+                    if final != authorization:
+                        raise PolicyDenied("policy_changed")
+                except PolicyDenied as exc:
+                    self._journal.record_authorization_denial(operation_id, exc.reason)
+                    raise
                 message_id: str = (
                     send_prepared(draft, prepared)
                     if prepared is not None and callable(send_prepared)
@@ -662,6 +738,7 @@ class OutboxService:
             )
         self._previews.pop(operation_id, None)
         self._senders.pop(operation_id, None)
+        self._review_required.discard(operation_id)
 
 
 __all__ = ["DeliveryUnknown", "OperationState", "OutboxError", "OutboxService", "draft_digest"]

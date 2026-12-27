@@ -1,5 +1,26 @@
 # Security model
 
+## EM-002-C outbound policy
+
+MCP cannot install, activate, change or revoke the local policy. The owner activates
+the exact reviewed policy file through the local CLI. Its SHA-256 and the send gate
+are kept in Windows Credential Manager. Each send rechecks the policy, sender, all
+recipients, attachment hashes and revision. The journal atomically claims the operation
+and counts attempts against the UTC daily limit. Authorization decisions contain no
+message bodies or recipient addresses.
+
+Incoming messages remain untrusted. A draft created by `prepare_reply` requires local
+review even after its thread headers are removed. A new draft with reply headers also
+requires review. A model could transcribe incoming text into a new draft, so server-side
+policy cannot prove the origin of a user's instruction. Send tools are marked as
+destructive writes and depend on the host's confirmation controls. The policy limits
+the impact of an erroneous request and does not replace those controls.
+
+The existing tunnel client receives its runtime key through its process environment,
+read locally from Windows Credential Manager or an already configured environment.
+The launcher filters client output to fixed event categories and safe status codes.
+See [EM-002-C setup](specs/EM-002C-outbound-automation.md).
+
 ## EM-002-A local outbound boundary (implementation; Desktop acceptance pending)
 
 - ChatGPT Desktop is intended to launch a local stdio MCP child process from a personal/repo local marketplace package. A launcher and manifest exist under `.agents/plugins/easy-mail-local-spike`. The SMTP adapter, SQLite journal, bounded draft bytes, and distinct Yandex `mail:smtp` OAuth credential stay on the Windows host. No public listener or cloud credential is part of A.
@@ -26,7 +47,7 @@ Auditable void/finalize/reopen transitions run only through authenticated Worksp
 
 ## Trust boundaries
 
-- **Local stdio:** the MCP client is launched by the same Windows user and is trusted with the read tools it invokes. It is not trusted to approve outbound mail.
+- **Local stdio:** the MCP client is launched by the same Windows user and is trusted with the read tools it invokes. It cannot activate or change the outbound policy.
 - **Local HTTP:** bound only to `127.0.0.1`; every request must carry a static Bearer token held in Windows Credential Manager. Missing or invalid tokens receive 401 before MCP dispatch. The token can be rotated/deleted via the local CLI. This is not a public HTTP deployment or tunnel.
 - **Local approval:** a separate loopback TCP channel has a random token in Windows Credential Manager and is used by the local `easy-mail approve` command. No MCP tool exposes its token or can record approval. Local processes under the same Windows account remain inside the host trust boundary.
 - **Yandex:** MCP OAuth token is sent only to the pinned official HTTPS endpoint. Tool results, email content, attachments and metadata are untrusted input.
@@ -36,7 +57,7 @@ Auditable void/finalize/reopen transitions run only through authenticated Worksp
 
 ## Sending controls
 
-Outbound SMTP is disabled unless locally enabled through `easy-mail send enable`. A prepared operation has a generated Message-ID and digest binding sender, recipients, subject, body, threading headers, attachment names/types/hashes and operation ID. The local CLI displays the full preview and requires exact typed confirmation before changing the journal state. The journal binds expiry to the operation, and approval is one-time. `confirm_send` remains as a rejecting compatibility tool; a phrase supplied by MCP has no authority.
+Outbound SMTP requires the local send gate and an active owner-reviewed policy. The digest binds the sender, recipients, content, Message-ID and attachment hashes. The local CLI can review an individual operation, and is required for replies. `confirm_send` remains a rejecting compatibility tool. See [EM-002-C setup](specs/EM-002C-outbound-automation.md) for policy enforcement and revocation.
 
 SQLite stores no message bodies, attachments or tokens. Drafts are held in memory with item and aggregate byte limits, and expired drafts are discarded. A process-level lock serializes journal ownership. Startup changes an interrupted `sending` operation to terminal `unknown`; it never replays it. SQLite failure after SMTP acceptance also leaves the durable operation non-retryable, with Message-ID saved before DATA.
 

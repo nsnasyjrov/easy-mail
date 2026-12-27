@@ -1,5 +1,12 @@
 # Easy Mail — Handoff
 
+## EM-002-C outbound automation
+
+- The local owner policy permits bounded sends without per-message CLI approval. It is inactive until the owner reviews and activates it locally. All SMTP routes use the same policy and durable claim.
+- The Windows shortcut launches the existing tunnel profile through the checkout's virtual environment. Local MCP and synthetic tunnel routing were checked. Hosted availability remains unverified because the runtime tunnel key is missing on this machine.
+- The full synthetic Python checks, read-only Worker tests and EM-003 tests passed locally. No real mail was sent, OAuth scopes changed, or Site deployed.
+- See [setup and limits](docs/specs/EM-002C-outbound-automation.md). Independent review and separate authorization of a specific live test message remain pending.
+
 ## EM-003 closure preparation
 
 - **Acceptance:** Lex independently accepted the private staging implementation for synthetic data. Eleven MCP tools were confirmed. Cross-chat capture/readback, resolver use, a separate 3-hour draft and idempotent retry succeeded.

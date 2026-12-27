@@ -23,10 +23,10 @@ class MemorySecretStore:
 
 
 def test_terminal_send_uses_outbox_and_local_approval_without_network(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, activate_outbound_policy
 ):
     store = MemorySecretStore()
-    store.set("send_enabled", "true")
+    activate_outbound_policy(tmp_path, store)
     monkeypatch.setenv("YANDEX_EMAIL", "sender@example.test")
     gateway = MailGateway(data_dir=tmp_path, store=store)
     # This CLI unit test replaces SMTP with an in-memory sender; the archive
